@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException
 from opentelemetry.trace import SpanKind
 
-from . import cache, config, db, hr, knowledge, llm, retrieval, telemetry
+from . import cache, config, content_policy, db, hr, knowledge, llm, retrieval, telemetry
 from .prompt import build_messages
 from .schemas import AskRequest, AskResponse, DocumentRequest
 
@@ -109,6 +109,11 @@ def ask(body: AskRequest,
         titles = {c["doc_id"]: c["title"] for c in chunks}
         sources = [{"document_id": doc_id, "title": titles[doc_id]} for doc_id in dict.fromkeys(cited)
                    if doc_id in titles]
+        with tracer.start_as_current_span("output.guard") as span:
+            answer, sources, violations = content_policy.guard_answer(answer, sources)
+            span.set_attribute("app.guard.blocked", bool(violations))
+            if violations:
+                span.set_attribute("app.guard.rules", sorted({v.rule for v in violations}))
         response = {"answer": answer, "sources": sources}
 
         with tracer.start_as_current_span("cache.store") as span:
@@ -137,6 +142,14 @@ def publish_document(body: DocumentRequest,
     with telemetry.tracer.start_as_current_span("documents.publish") as span:
         span.set_attribute("app.tenant_id", tenant_id)
         span.set_attribute("app.doc_id", body.doc_id)
+        # ADR 0004: quem escreve na base escreve no prompt de todo mundo. A política roda antes de gravar.
+        violations = content_policy.check_document(body.title, body.content)
+        span.set_attribute("app.policy.rejected", bool(violations))
+        if violations:
+            span.set_attribute("app.policy.rules", sorted({v.rule for v in violations}))
+            raise HTTPException(status_code=422, detail={
+                "motivo": "documento recusado pela política de conteúdo da base de conhecimento",
+                "violacoes": [v.as_dict() for v in violations]})
         knowledge.upsert_document(tenant_id, body.doc_id, body.title, body.content)
         return {"doc_id": body.doc_id, "reindex": knowledge.reindex(tenant_id)}
 

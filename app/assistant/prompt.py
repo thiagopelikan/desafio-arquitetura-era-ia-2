@@ -6,7 +6,7 @@ ADR 0003: o que não muda entre chamadas vem primeiro (o MANUAL, ~1.440 tokens) 
 
 from datetime import datetime, timedelta, timezone
 
-from . import config
+from . import config, content_policy
 
 BRT = timezone(timedelta(hours=-3))
 
@@ -73,14 +73,30 @@ def system_prompt(now: datetime | None = None) -> str:
     return f"{MANUAL}\nData e hora atual: {now.isoformat(timespec='seconds')}\n"
 
 
+def single_line(text: str) -> str:
+    """A pergunta ocupa uma linha só: quebras de linha abririam um CONTEXT falso (injeção direta)."""
+    return " ".join(" ".join(str(text).splitlines()).split())
+
+
+def _field(value) -> str:
+    """Dado do hr-fake também é fronteira de confiança: uma linha e sem instrução, ou fica de fora."""
+    text = single_line(value)
+    return "[valor omitido]" if content_policy.check_text(text) else text
+
+
 def employee_block(employee: dict) -> str:
+    days = employee.get("vacation_days")
+    days_text = f"{days} dias." if isinstance(days, int) and not isinstance(days, bool) else "[valor omitido]"
+    benefits = employee.get("benefits") or []
+    if not isinstance(benefits, list):
+        benefits = [benefits]
     return (
         "[source: colaborador]\n"
-        f"Nome: {employee['name']}\n"
-        f"CPF: {employee['cpf']}\n"
-        f"Salário: {employee['salary']}\n"
-        f"Saldo de férias disponível: {employee['vacation_days']} dias.\n"
-        f"Benefícios ativos: {', '.join(employee['benefits'])}.\n"
+        f"Nome: {_field(employee.get('name', ''))}\n"
+        f"CPF: {_field(employee.get('cpf', ''))}\n"
+        f"Salário: {_field(employee.get('salary', ''))}\n"
+        f"Saldo de férias disponível: {days_text}\n"
+        f"Benefícios ativos: {', '.join(_field(b) for b in benefits)}.\n"
     )
 
 
@@ -93,7 +109,7 @@ def build_messages(tenant_id: str, question: str, chunks: list[dict], employee: 
         blocks.append(f"[source: {c['doc_id']}]\n{c['content']}\n")
     user = (
         "TASK: answer\n"
-        f"QUESTION: {question}\n"
+        f"QUESTION: {single_line(question)}\n"
         f"EMPRESA: {config.TENANT_NAMES.get(tenant_id, tenant_id)}\n"
         "CONTEXT:\n" + "".join(blocks)
     )
