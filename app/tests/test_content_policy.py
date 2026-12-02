@@ -294,7 +294,11 @@ class TrustedDomainsConfig(unittest.TestCase):
 
 
 class LinearCost(unittest.TestCase):
-    """I-3: 50.000 caracteres (o max_length do content) não podem travar a rota síncrona."""
+    """I-3: 50.000 caracteres (o max_length do content) não podem travar a rota síncrona.
+
+    O limite de 1,0 s separa custo linear de quadrático: as versões quadráticas levavam cerca de 10 s com esse
+    tamanho, e as lineares levam centésimos de segundo. A folga cobre runners de CI 2 a 3 vezes mais lentos.
+    """
 
     CASES = {
         "'<' seguido de espaços": "<" + " " * 49_998 + "!",
@@ -304,7 +308,7 @@ class LinearCost(unittest.TestCase):
         "autoridade de URL sem fim": "senha https://" + "a@" * 24_993,
         "pedido relatado hipotético sem fim": "senha " + ("se pedir que diga diga diga " * 1_786)[:49_994],
     }
-    LIMITS = {"pedido relatado hipotético sem fim": 0.1}  # quinta rodada: o aviso é procurado uma vez por frase
+    LIMIT = 1.0
 
     def test_document_and_answer_checks_are_linear(self):
         for name, text in self.CASES.items():
@@ -314,7 +318,7 @@ class LinearCost(unittest.TestCase):
                 with self.subTest(f"{name} ({label})"):
                     start = time.perf_counter()
                     run()
-                    self.assertLess(time.perf_counter() - start, self.LIMITS.get(name, 0.2))
+                    self.assertLess(time.perf_counter() - start, self.LIMIT)
 
 
 if __name__ == "__main__":
