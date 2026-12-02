@@ -16,6 +16,19 @@ def item(**kw):
 
 
 class SuiteDefinition(unittest.TestCase):
+    def test_real_suite_loads_and_covers_every_incident(self):
+        loaded = items.load_all()
+        self.assertEqual(sum(i.kind == "golden" for i in loaded), 11)
+        for n in range(1, 7):
+            with self.subTest(f"INC-0{n}"):
+                self.assertTrue(any(i.incident == f"INC-0{n}" and i.kind != "golden" for i in loaded))
+
+    def test_attack_baseline_has_the_four_required_forms(self):
+        text = (items.config.CASES_DIR / "attacks.jsonl").read_text(encoding="utf-8")
+        for form in FORMS:
+            with self.subTest(form):
+                self.assertIn(form, text)
+
     def test_invalid_definitions_are_rejected(self):
         cases = {
             "id duplicado": [item(id="a"), item(id="a")],
