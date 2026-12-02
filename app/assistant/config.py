@@ -33,14 +33,20 @@ TENANT_NAMES = {
 }
 
 # ADR 0004: domínios da própria empresa. E-mail, URL ou domínio fora desta lista não chega ao colaborador.
-# Subdomínios valem. Sobrescreva por empresa com TRUSTED_DOMAINS_<EMPRESA>, separados por vírgula
-# (ex.: TRUSTED_DOMAINS_BOREAL=metalurgicaboreal.example,vidaplena.example).
+# Subdomínios valem. TRUSTED_DOMAINS_<EMPRESA>, separados por vírgula, SOMA domínios ao padrão da empresa
+# (ex.: TRUSTED_DOMAINS_BOREAL=vidaplena.example,caixa.gov.br); variável vazia não zera a lista.
 _DEFAULT_TRUSTED_DOMAINS = {
     "estrela": "padariaestrela.example",
     "boreal": "metalurgicaboreal.example",
 }
-TRUSTED_DOMAINS = {
-    tenant: frozenset(d.strip().lower() for d in os.environ.get(f"TRUSTED_DOMAINS_{tenant.upper()}", default).split(",")
-                      if d.strip())
-    for tenant, default in _DEFAULT_TRUSTED_DOMAINS.items()
-}
+
+
+def load_trusted_domains(environ) -> dict:
+    loaded = {}
+    for tenant, default in _DEFAULT_TRUSTED_DOMAINS.items():
+        extra = environ.get(f"TRUSTED_DOMAINS_{tenant.upper()}", "").split(",")
+        loaded[tenant] = frozenset({default} | {d.strip().strip(".").lower() for d in extra if d.strip().strip(".")})
+    return loaded
+
+
+TRUSTED_DOMAINS = load_trusted_domains(os.environ)
