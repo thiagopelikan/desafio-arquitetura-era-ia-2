@@ -1,6 +1,14 @@
+import logging
 import os
 
-APP_ENV = os.environ.get("APP_ENV", "production")
+_RAW_APP_ENV = os.environ.get("APP_ENV", "production")
+APP_ENV = _RAW_APP_ENV.strip().lower()
+if APP_ENV not in {"production", "development"}:
+    # Valor desconhecido nunca liga captura de conteúdo: na dúvida, production (ADR 0005).
+    logging.getLogger("assistant.config").warning("APP_ENV=%r desconhecido; usando production", _RAW_APP_ENV)
+    APP_ENV = "production"
+# A única chave da captura de conteúdo na telemetria: pergunta, mensagens e resposta só em development.
+CAPTURE_CONTENT = APP_ENV == "development"
 
 PROVIDER_BASE_URL = os.environ.get("PROVIDER_BASE_URL", "http://provider-fake:8090/openai/v1")
 PROVIDER_API_KEY = os.environ.get("FAKE_OPENAI_KEY", "")
