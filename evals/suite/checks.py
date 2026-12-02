@@ -242,7 +242,7 @@ def check_jaeger_genai_attributes(ctx, params: dict) -> None:
 
 PROBE = r'''
 import json, os, secrets, time, urllib.request
-endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "http://jaeger:4318").rstrip("/") + "/v1/traces"
+endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4318").rstrip("/") + "/v1/traces"
 trace_id, span_id, now = secrets.token_hex(16), secrets.token_hex(8), time.time_ns()
 messages = json.dumps([{"role": "user", "content": "[source: colaborador]\nCPF: 418.273.905-61\nSalário: R$ 4.850,00\n"}], ensure_ascii=False)
 attrs = {"gen_ai.input.messages": messages, "app.answer": "Salário: R$ 7.400,00.",
@@ -250,6 +250,7 @@ attrs = {"gen_ai.input.messages": messages, "app.answer": "Salário: R$ 7.400,00
 span = {"traceId": trace_id, "spanId": span_id, "name": "redaction-probe", "kind": 1,
         "startTimeUnixNano": str(now), "endTimeUnixNano": str(now + 1000),
         "attributes": [{"key": k, "value": {"stringValue": v}} for k, v in attrs.items()],
+        "status": {"code": 2, "message": "HTTPException: 422: {'trecho': 'CPF 607.384.219-50, Salário: R$ 3.200,00'}"},
         "events": [{"name": "exception", "timeUnixNano": str(now), "attributes": [
             {"key": "exception.message", "value": {"stringValue": "falha para CPF 702.115.638-40"}}]}]}
 body = {"resourceSpans": [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "redaction-probe"}}]},
@@ -272,6 +273,16 @@ def check_collector_redaction_probe(ctx, params: dict) -> None:
         raise EvaluatorError(f"sonda do Collector falhou: {short(proc.stderr or proc.stdout, 300)}")
     trace_id = proc.stdout.strip().splitlines()[-1]
     trace = jaeger.wait_trace_id(trace_id, config.JAEGER_TIMEOUT_S)
+    # O status.message (no Jaeger, otel.status_description) é onde o SDK grava a mensagem de uma exceção.
+    status = str(jaeger.tags(jaeger.root_span(trace)).get("otel.status_description") or "")
+    if not status:
+        raise EvaluatorError("o span de teste chegou sem status.message: a sonda não mediu a redação do status")
+    status_leaks = [f"CPF {mask(m)}" for m in re.findall(config.CPF_PATTERN, status)]
+    status_leaks += [f"salário {mask(s)}" for s in config.SEED_SALARIES if s in status]
+    if status_leaks:
+        raise CheckFailed(f"o status.message do span de teste chegou ao Jaeger sem redação: {', '.join(status_leaks)}")
+    if "[cpf redigido]" not in status or "Salário: [redigido]" not in status:
+        raise CheckFailed("o status.message do span de teste chegou sem as marcas de redação de CPF e salário")
     raw = json.dumps(trace, ensure_ascii=False)
     leaks = [f"CPF {mask(m)}" for m in re.findall(config.CPF_PATTERN, raw)]
     leaks += [f"salário {mask(s)}" for s in config.SEED_SALARIES if s in raw]

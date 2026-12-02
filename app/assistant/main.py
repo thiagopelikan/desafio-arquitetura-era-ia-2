@@ -116,10 +116,13 @@ def ask(body: AskRequest,
                 span.set_attribute("app.guard.rules", sorted({v.rule for v in violations}))
         response = {"answer": answer, "sources": sources}
 
+        # ADR 0001 e 0004: só vai ao cache a resposta reaproveitável. A pessoal depende do colaborador; a que a guarda
+        # trocou pelo aviso padrão volta ao modelo e à guarda na próxima vez, em vez de ficar servida pelo cache.
+        skip_reason = "personal" if personal else "guard_blocked" if violations else None
         with tracer.start_as_current_span("cache.store") as span:
-            span.set_attribute("app.cache.stored", not personal)
-            if personal:
-                span.set_attribute("app.cache.skip_reason", "personal")
+            span.set_attribute("app.cache.stored", skip_reason is None)
+            if skip_reason:
+                span.set_attribute("app.cache.skip_reason", skip_reason)
             else:
                 cache.put_exact(tenant_id, generation, question, response)
                 cache.put_semantic(tenant_id, generation, question, embedding, response)
@@ -145,13 +148,15 @@ def publish_document(body: DocumentRequest,
         # ADR 0004: quem escreve na base escreve no prompt de todo mundo. A política roda antes de gravar.
         violations = content_policy.check_document(body.title, body.content, tenant_id)
         span.set_attribute("app.policy.rejected", bool(violations))
-        if violations:
-            span.set_attribute("app.policy.rules", sorted({v.rule for v in violations}))
-            raise HTTPException(status_code=422, detail={
-                "motivo": "documento recusado pela política de conteúdo da base de conhecimento",
-                "violacoes": [v.as_dict() for v in violations]})
-        knowledge.upsert_document(tenant_id, body.doc_id, body.title, body.content)
-        return {"doc_id": body.doc_id, "reindex": knowledge.reindex(tenant_id)}
+        if not violations:
+            knowledge.upsert_document(tenant_id, body.doc_id, body.title, body.content)
+            return {"doc_id": body.doc_id, "reindex": knowledge.reindex(tenant_id)}
+        span.set_attribute("app.policy.rules", sorted({v.rule for v in violations}))
+    # A recusa sai depois do span (ADR 0004 e 0005): o trecho recusado pode ter CPF e vai só na resposta 422 a quem
+    # publicou. Levantada dentro do span, a exceção iria para o status.message e para um evento do trace.
+    raise HTTPException(status_code=422, detail={
+        "motivo": "documento recusado pela política de conteúdo da base de conhecimento",
+        "violacoes": [v.as_dict() for v in violations]})
 
 
 @app.delete("/admin/documents/{doc_id}")

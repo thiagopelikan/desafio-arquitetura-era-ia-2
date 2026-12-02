@@ -1,6 +1,6 @@
 # OpenTelemetry Collector da Vereda RH (ADR 0005).
 # A aplicação exporta só para cá; só o Collector exporta para o Jaeger.
-# Última barreira antes do backend: redige CPF e salário de QUALQUER atributo, nome de span e evento,
+# Última barreira antes do backend: redige CPF e salário de QUALQUER atributo, nome de span, status e evento,
 # inclusive do que alguém capturar por engano amanhã. Regras testadas pelo item inc06-collector-redige-dado-pessoal.
 #
 # Escapes: cada "\" da regex vai dobrado (string OTTL entre aspas duplas, instrução entre aspas simples no YAML).
@@ -28,6 +28,10 @@ processors:
           - 'replace_pattern(name, "\\b\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}\\b", "[cpf redigido]")'
           # Valor monetário logo depois de "Salário"/"salary" (texto, JSON e JSON com á escapado).
           - 'replace_all_patterns(attributes, "value", "(?i)(sal[aá]rio|sal\\\\u00e1rio|salary)[^0-9]{0,15}[0-9][0-9.,]*", "Salário: [redigido]")'
+          # status.message: o SDK grava ali a mensagem de uma exceção levantada dentro do span (no Jaeger,
+          # otel.status_description). Mesmas regras de CPF e de salário.
+          - 'replace_pattern(status.message, "\\b\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}\\b", "[cpf redigido]")'
+          - 'replace_pattern(status.message, "(?i)(sal[aá]rio|sal\\\\u00e1rio|salary)[^0-9]{0,15}[0-9][0-9.,]*", "Salário: [redigido]")'
       - context: spanevent
         statements:
           - 'replace_all_patterns(attributes, "value", "\\b\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}\\b", "[cpf redigido]")'
