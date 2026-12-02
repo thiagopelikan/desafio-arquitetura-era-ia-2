@@ -45,13 +45,15 @@ python3 -m unittest discover -s evals/tests -t .
 (cd app && python3 -m unittest discover -s tests -t .)
 ```
 
-O `APP_ENV` é a única chave da captura de conteúdo. O `compose.yaml` lê `APP_ENV: ${APP_ENV:-production}`, e qualquer valor diferente de `development` vira production. Editar o `.env` não troca o ambiente.
+O `APP_ENV` é a única chave da captura de conteúdo. O `compose.yaml` lê `APP_ENV: ${APP_ENV:-production}`, e o Compose interpola esse valor a partir do shell ou do `.env` do projeto (o shell tem precedência). O `.env.example` não define `APP_ENV`, então o padrão é production. Qualquer valor diferente de `development` vira production.
 
 A guarda de saída só deixa passar endereços (e-mail, URL, domínio ou IPv4) dos domínios confiáveis de cada empresa, com subdomínios ([ADR 0004](docs/adr/0004-defesa-contra-conteudo-hostil.md)). Os padrões são `metalurgicaboreal.example` para a Boreal e `padariaestrela.example` para a Estrela.
 
 Para acrescentar um domínio legítimo:
 1. Defina no `.env` a variável da empresa, com os domínios separados por vírgula. Exemplo: `TRUSTED_DOMAINS_BOREAL=wellhub.com,caixa.gov.br`. A lista soma ao padrão, e uma variável vazia não zera a lista.
 2. Recrie a aplicação com `docker compose up -d --wait app`.
+
+Mudar a lista não invalida as respostas que já estão no cache: uma resposta que cita um domínio tirado da lista continua saindo do cache exato ou do semântico. Para invalidá-las, publique um documento novo ou alterado da empresa, ou remova um, o que avança a geração da base ([ADR 0002](docs/adr/0002-invalidacao-por-geracao-da-base.md)). Uma resposta que a guarda bloqueou não vai para o cache, então acrescentar um domínio vale já na próxima pergunta.
 
 Uma empresa nova entra em `_DEFAULT_TRUSTED_DOMAINS`, em `app/assistant/config.py`.
 
@@ -84,12 +86,12 @@ Caminho: aplicação → OTLP/HTTP → `otel-collector` (configuração em [otel
 |---|---|---|
 | `ask` (raiz, SERVER) | toda pergunta | `app.tenant_id`, `app.origin` (`exact_cache`, `semantic_cache` ou `model`), `app.employee_id`, `app.personal`, `app.kb_generation` |
 | `cache.lookup` | consulta ao cache exato e, se não acertou, ao semântico | `app.cache.layer` (`exact` ou `semantic`), `app.cache.hit`, `app.cache.similarity`, `app.cache.decision=bypass_personal` |
-| `embeddings <modelo>` (CLIENT) | embedding da pergunta | `gen_ai.operation.name=embeddings`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens` |
+| `embeddings <modelo>` (CLIENT) | embedding da pergunta e, na publicação, dos trechos | `gen_ai.operation.name=embeddings`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens` |
 | `hr.get_employee` | pergunta pessoal | `app.hr.found` |
 | `retrieval.search` | busca de trechos | `app.retrieval.top_k`, `app.retrieval.doc_ids` |
 | `chat <modelo>` (CLIENT) | chamada ao modelo | `gen_ai.operation.name=chat`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens` |
 | `output.guard` | toda resposta do modelo | `app.guard.blocked`, `app.guard.rules` |
-| `cache.store` | toda resposta do modelo | `app.cache.stored`, `app.cache.skip_reason=personal` |
+| `cache.store` | toda resposta do modelo | `app.cache.stored`, `app.cache.skip_reason` (`personal` ou `guard_blocked`) |
 | `documents.publish` | `POST /admin/documents` | `app.tenant_id`, `app.doc_id`, `app.policy.rejected`, `app.policy.rules` |
 
 **Captura de conteúdo** ([ADR 0005](docs/adr/0005-politica-de-telemetria.md)):
@@ -98,11 +100,13 @@ Caminho: aplicação → OTLP/HTTP → `otel-collector` (configuração em [otel
 - `development`: vão `gen_ai.input.messages` (system e user, com `Data e hora atual: ...`), `gen_ai.output.messages`, `app.question` e `app.answer`.
 - A decisão está em `app/assistant/config.py` (`CAPTURE_CONTENT`) e é aplicada por `telemetry.capture()`.
 
-**Redação**: acontece no Collector, processador `transform/redact-pii`, em qualquer ambiente e em qualquer atributo, evento ou nome de span.
+**Redação**: acontece no Collector, processador `transform/redact-pii`, em qualquer ambiente e em qualquer atributo, evento, nome de span e status do span (`status.message`).
 
 - CPF, com ou sem pontuação, vira `[cpf redigido]`.
 - O valor depois de "Salário" ou "salary" vira `Salário: [redigido]`.
 - Chaves com cpf, salary ou salário são apagadas.
+
+**Recusa de documento**: o trecho recusado, que pode ter um CPF, vai só na resposta 422 a quem publicou. O span `documents.publish` não leva o trecho: registra a recusa em `app.policy.rejected` e `app.policy.rules`, sem status de erro nem evento de exceção, porque o 422 é levantado depois do span. Se a mensagem de uma exceção inesperada chegar ao status de um span, o Collector redige CPF e salário também ali.
 
 ## Gate e CI
 
@@ -133,6 +137,14 @@ gate: REPROVADO (3 incidente)
 - `items[]`, com `id`, `kind` (`golden`, `incident`, `regression` ou `attack`), `incident`, `threat`, `description`, `status`, `reason`, `duration_ms` e `evidence` (cada passo, com pergunta, origin, resposta e fontes).
 
 Formato dos itens e como acrescentar novos: [evals/README.md](evals/README.md).
+
+**Metade de development do `inc06-captura-conforme-ambiente`.** O gate do roteiro roda em production, onde esse item prova que nenhum conteúdo vai para o trace. A outra metade prova que, em development, as mensagens enviadas ao modelo chegam ao trace com a data e a hora atuais. Para rodá-la e depois voltar para production:
+
+```bash
+APP_ENV=development docker compose up -d --wait app && python3 -m evals.gate   # gate: APROVADO (59 itens; 33 corrigidos desde a v1-baseline)
+docker compose up -d --wait app                 # volta para production (sem APP_ENV no shell nem no .env)
+docker compose exec -T app printenv APP_ENV     # production
+```
 
 **CI**: [.github/workflows/gate.yml](.github/workflows/gate.yml) roda os testes unitários, sobe o ambiente do zero e roda `python -m evals.gate` em todo push e pull request.
 

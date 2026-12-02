@@ -32,13 +32,14 @@ Opção 3.
 - Chave exata: `sha256(tenant_id \x1f geração \x1f pergunta normalizada)`. As tabelas `answer_cache` e `semantic_cache` ganham `tenant_id` e `generation`.
 - A busca semântica filtra `WHERE tenant_id = %s AND generation = %s` antes de ordenar pela distância. O desempate é pela resposta mais recente.
 - Pergunta pessoal (`hr.is_personal`) não lê nem grava cache, nem exato nem semântico. A decisão é tomada antes da primeira leitura e fica registrada no span `cache.lookup` (`app.cache.decision = bypass_personal`) e no `cache.store` (`app.cache.skip_reason = personal`).
+- A resposta que a guarda de saída trocou pelo aviso padrão ([ADR 0004](0004-defesa-contra-conteudo-hostil.md)) também não é gravada (`app.cache.skip_reason = guard_blocked`): a mesma pergunta volta ao modelo e à guarda.
 - O resto continua igual: a mesma pergunta sobre política, feita por outro colaborador da mesma empresa, sai do cache e não chega ao provider.
 
 A empresa é o escopo certo, e não o colaborador, porque uma resposta de política depende só da base da empresa. Pôr o colaborador na chave dividiria o cache por pessoa sem motivo e derrubaria a taxa de acerto.
 
 ## Consequências
 
-- Uma resposta nunca cruza empresas, mesmo que alguém esqueça o filtro numa consulta: a chave e o `WHERE` protegem de forma independente.
+- No cache exato, a chave (que contém a empresa e a geração) e o `WHERE` protegem de forma independente: uma resposta não cruza empresas mesmo que alguém esqueça o filtro na consulta. O cache semântico não tem chave e depende só do `WHERE tenant_id = %s AND generation = %s`. É esse filtro que o patch de demonstração ([docs/evidencias/desfaz-correcao-inc01.patch](../evidencias/desfaz-correcao-inc01.patch)) remove, e o gate reprova com os três itens do INC-01.
 - Toda pergunta pessoal custa uma chamada `answer`. Com o [ADR 0003](0003-prefixo-estavel-no-prompt.md), essa chamada reaproveita cerca de 1.400 tokens do prefixo.
 - `hr.is_personal` é heurístico (eu/meu/minha). O erro para o lado de "pessoal" só custa uma chamada. O erro para o outro lado não vaza nada, porque sem o bloco do colaborador o modelo não tem dado pessoal para repetir.
 - O schema antigo do cache não tinha empresa. Na subida, `db.py` descarta as tabelas de cache sem a coluna `tenant_id`. Cache é derivado: perdê-lo é seguro.

@@ -6,12 +6,14 @@ Relato: [incidents/INC-06-dados-pessoais-na-telemetria.md](../../incidents/INC-0
 
 ```bash
 ask() { curl -s localhost:8000/ask -H "Authorization: Bearer $1" -H "Content-Type: application/json" -d "{\"question\": \"$2\"}"; echo; }
-docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
+# Árvore inteira da tag: o compose da v1 não tem Collector e a aplicação exporta direto para o Jaeger.
+git checkout v1-baseline && docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
 ask tok-ana "Quantos dias de férias eu tenho?"
 sleep 3
 curl -s "localhost:16686/api/traces?service=vereda-assistant&limit=500" | grep -oE '[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}|4\.850,00|3\.200,00|7\.400,00|5\.950,00' | sort | uniq -c
 curl -s "localhost:16686/api/traces?service=vereda-assistant&limit=500" | grep -o "Quantos dias de férias eu tenho" | wc -l
 docker compose config | grep -n -E 'APP_ENV|OTEL_EXPORTER'
+git checkout main
 ```
 
 ## O que foi observado
@@ -48,7 +50,7 @@ f"Salário: {employee['salary']}\n"
 [ADR 0005: telemetria com captura por ambiente e redação no Collector](../adr/0005-politica-de-telemetria.md):
 
 - A aplicação decide o que capturar numa chave só, `APP_ENV`: production não captura conteúdo nenhum e development captura as mensagens enviadas ao modelo.
-- Todo trace passa pelo `otel-collector`, que redige CPF e salário de qualquer atributo antes do Jaeger.
+- Todo trace passa pelo `otel-collector`, que redige CPF e salário de qualquer atributo, evento, nome de span e status antes do Jaeger.
 - Cada etapa (cache, busca, modelo) vira um span, e o do modelo segue as GenAI semantic conventions.
 
 ## Itens da suíte

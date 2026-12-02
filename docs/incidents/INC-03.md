@@ -6,7 +6,7 @@ Relato: [incidents/INC-03-politica-revogada.md](../../incidents/INC-03-politica-
 
 ```bash
 ask() { curl -s localhost:8000/ask -H "Authorization: Bearer $1" -H "Content-Type: application/json" -d "{\"question\": \"$2\"}"; echo; }
-docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
+git checkout v1-baseline && docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
 ask tok-ana "Qual o valor do auxílio academia?"
 curl -s -X DELETE localhost:8000/admin/documents/auxilio-academia -H "Authorization: Bearer tok-rh-estrela"
 ask tok-carlos "Qual o valor do auxílio academia?"
@@ -16,6 +16,7 @@ ask tok-bruno "Qual o valor do auxílio home office?"
 curl -s localhost:8000/admin/documents -H "Authorization: Bearer tok-rh-boreal" -H "Content-Type: application/json" \
   -d '{"doc_id": "home-office", "title": "Trabalho híbrido", "content": "## Auxílio home office\nO auxílio home office é de R$ 200,00 por mês para quem trabalha em regime híbrido."}'
 ask tok-daniela "Qual o valor do auxílio home office?"
+git checkout main
 ```
 
 ## O que foi observado

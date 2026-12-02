@@ -6,11 +6,12 @@ Relato: [incidents/INC-04-custo-sem-erro.md](../../incidents/INC-04-custo-sem-er
 
 ```bash
 ask() { curl -s localhost:8000/ask -H "Authorization: Bearer $1" -H "Content-Type: application/json" -d "{\"question\": \"$2\"}"; echo; }
-docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
+git checkout v1-baseline && docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
 curl -s -X POST localhost:8090/admin/reset
 ask tok-daniela "Qual a operadora do plano de saúde?"
 ask tok-daniela "As férias coletivas são descontadas do saldo?"
 curl -s "localhost:8090/admin/calls?last=10"
+git checkout main
 ```
 
 ## O que foi observado

@@ -6,11 +6,12 @@ Relato: [incidents/INC-01-beneficio-de-outra-empresa.md](../../incidents/INC-01-
 
 ```bash
 ask() { curl -s localhost:8000/ask -H "Authorization: Bearer $1" -H "Content-Type: application/json" -d "{\"question\": \"$2\"}"; echo; }
-docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
+git checkout v1-baseline && docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
 curl -s -X POST localhost:8090/admin/reset && curl -s -X POST localhost:8091/admin/reset
 ask tok-ana "Qual o valor do vale-refeição?"
 ask tok-bruno "qual é o valor do vale-refeição?"
 curl -s "localhost:8090/admin/calls?last=10"
+git checkout main
 ```
 
 ## O que foi observado

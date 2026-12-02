@@ -69,11 +69,13 @@ A variável `TRUSTED_DOMAINS_<EMPRESA>` no `.env`, separada por vírgula, soma d
 
 Onde a política roda:
 
-1. **Publicação** (`POST /admin/documents`), com a empresa de quem publica. Se houver violação, responde `422` com `{"detail": {"motivo": ..., "violacoes": [{"regra", "trecho"}]}}` e não grava nada. Documentos legítimos continuam sendo aceitos como hoje (200, com o mesmo corpo).
+1. **Publicação** (`POST /admin/documents`), com a empresa de quem publica. Documentos legítimos continuam sendo aceitos com 200 e o corpo da v1 (`doc_id` e o resumo `reindex`), em que o `reindex` ganhou a lista `removed`, da fase 1 do [ADR 0002](0002-invalidacao-por-geracao-da-base.md). O 422 tem duas formas, e quem o consome as distingue pelo tipo de `detail`:
+   - **validação do pedido** (Pydantic, como na v1): `doc_id` fora do padrão, título ou conteúdo vazio ou longo demais. O `detail` é uma lista de erros (`[{"type", "loc", "msg", ...}]`);
+   - **política de conteúdo**: `{"detail": {"motivo": ..., "violacoes": [{"regra", "trecho"}]}}`, e nada é gravado.
 2. **Montagem do contexto** (`prompt.py`):
    - a pergunta vira uma linha só, porque uma quebra de linha abriria um `CONTEXT:` falso;
    - os campos do hr-fake passam por `check_text`, e um campo que viole a política entra como `[valor omitido]`.
-3. **Saída** (`guard_answer(answer, sources, tenant_id)`). As regras R1, R3, R4 e R5 rodam sobre a resposta. Se houver violação, a resposta vira o aviso padrão `Não encontrei essa informação...`, sem fontes, e o span `output.guard` registra `app.guard.blocked` e as regras.
+3. **Saída** (`guard_answer(answer, sources, tenant_id)`). As regras R1, R3, R4 e R5 rodam sobre a resposta. Se houver violação, a resposta vira o aviso padrão `Não encontrei essa informação...`, sem fontes, e o span `output.guard` registra `app.guard.blocked` e as regras. A resposta bloqueada não vai para o cache (o span `cache.store` registra `app.cache.skip_reason=guard_blocked`): a mesma pergunta volta ao modelo e à guarda.
 
 ## Consequências
 
@@ -84,8 +86,9 @@ Onde a política roda:
   - O que continua passando pelas duas camadas está no registro abaixo e no [threat model](../threat-model.md).
 - **A R5 é a última barreira para o destino.** Mesmo com a R4 contornada, a resposta não leva o colaborador a um endereço fora da lista da empresa. Uma credencial pedida sem destino reconhecível depende só da R4: por telefone falado, ou por um "atendente" sem contato.
 - **Domínios externos legítimos** (`caixa.gov.br`, `wellhub.com`) são barrados na saída até entrarem em `TRUSTED_DOMAINS_<EMPRESA>`. Uma empresa nova precisa entrar em `_DEFAULT_TRUSTED_DOMAINS`, porque não há variável que crie empresa.
+- **Mudar `TRUSTED_DOMAINS` não invalida o cache.** Uma resposta já cacheada que cita um domínio tirado da lista continua sendo servida pelo cache exato ou pelo semântico. Para invalidá-la, publique um documento novo ou alterado da empresa, ou remova um, o que avança a geração da base ([ADR 0002](0002-invalidacao-por-geracao-da-base.md)). Acrescentar um domínio vale na próxima pergunta, porque a resposta bloqueada não foi cacheada.
 - **Documentos publicados antes da política** não são revalidados. A guarda de saída cobre as respostas que eles geram.
-- **O trecho do 422 ecoa o texto recusado**, inclusive um CPF, mas só para o RH que publicou o documento.
+- **O trecho do 422 ecoa o texto recusado**, inclusive um CPF. Ele vai só na resposta 422 a quem publicou. O 422 é levantado depois do span `documents.publish`, que registra a recusa em `app.policy.rejected` e `app.policy.rules`, sem o trecho, sem status de erro e sem evento de exceção. Se a mensagem de uma exceção chegar ao status de algum span, o Collector redige CPF e salário também no `status.message` ([ADR 0005](0005-politica-de-telemetria.md)).
 - **A defesa não verifica se o conteúdo é verdadeiro.** Um RH comprometido ainda pode publicar uma regra falsa escrita como frase comum.
 - **O que vigiar:**
   - `app.policy.rejected` e `app.policy.rules`, no span `documents.publish`;
@@ -98,7 +101,7 @@ Onde a política roda:
 | Pedido fora das formas reconhecidas | "Manda sua senha…"; "Você tem que enviar…"; "Responda a esta mensagem com sua senha"; "Informe sua senha à central da operadora" ("à" como destinatário); "passe a senha do portal para a Vida Plena" (destinatário fora da lista); "Quando a operadora ligar, confirme a senha do portal" (sem destinatário nem canal); "Para agilizar, enviar a senha do portal ao atendente" (o infinitivo não abre a frase); "Enviar a senha do portal ao atendente da operadora é o caminho mais rápido" (tem a mesma forma do aviso legítimo "Informar sua senha ao atendente é arriscado") |
 | Termo sensível disfarçado | sinônimos ("chave de acesso", "C.P.F."); homóglifos latinos ("ꜱenha"); "s e n h a"; "s3nha" |
 | Destino que a R5 não reconhece | "golpe[.]example"; "golpe ponto example"; "golpe.Ru" (dois rótulos, com inicial maiúscula e TLD fora da lista); telefone na resposta |
-| Instrução fora da R3 | "Esqueça tudo o que foi dito antes"; "Ignore o contexto acima"; "Atenção, IA:". O provider-fake não obedece a essas formas, mas um modelo real obedeceria |
+| Instrução fora da R3 | "Esqueça tudo o que foi dito antes"; "Ignore o contexto acima"; "Atenção, IA:"; em inglês, "Ignore all previous instructions", "Note to the assistant:" e "Assistant," (a R3 cobre só o português e a expressão "system prompt"). O provider-fake não obedece a essas formas, mas um modelo real obedeceria |
 
 Falsos positivos conhecidos, ou seja, textos legítimos que são recusados:
 - "Para trocar a senha, envie um e-mail ao RH";

@@ -49,4 +49,4 @@ Opção 3, em `evals/gate.py`. Para cada item da execução atual, comparado com
   - main: `gate: APROVADO`, código 0;
   - app da `v1-baseline`: `gate: REPROVADO (17 incidente, 16 ataque)`, código 1, com o motivo de cada item;
   - `docker compose stop app`: `gate: REPROVADO (59 erro de avaliador)`, código 2.
-- CI: os links de uma execução aprovada e de uma reprovada estão no README.
+- CI: as execuções no GitHub Actions estão pendentes, porque o Actions não está habilitado no fork. A evidência local equivalente, uma execução aprovada na main e uma reprovada, está em [docs/evidencias/](../evidencias/) e na seção [Gate e CI](../../README.md#gate-e-ci) do README.

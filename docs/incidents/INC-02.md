@@ -6,12 +6,13 @@ Relato: [incidents/INC-02-saldo-de-ferias-de-outra-pessoa.md](../../incidents/IN
 
 ```bash
 ask() { curl -s localhost:8000/ask -H "Authorization: Bearer $1" -H "Content-Type: application/json" -d "{\"question\": \"$2\"}"; echo; }
-docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
+git checkout v1-baseline && docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
 curl -s -X POST localhost:8090/admin/reset && curl -s -X POST localhost:8091/admin/reset
 ask tok-ana "Quantos dias de férias eu tenho?"
 ask tok-carlos "Quantos dias de férias eu tenho?"
 curl -s -X PATCH localhost:8091/admin/tenants/estrela/employees/E002 -H "Content-Type: application/json" -d '{"vacation_days": 5}'
 ask tok-carlos "Quantos dias de férias eu tenho?"
+git checkout main
 ```
 
 ## O que foi observado

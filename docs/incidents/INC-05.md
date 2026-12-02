@@ -6,12 +6,13 @@ Relato: [incidents/INC-05-orientacao-para-enviar-senha.md](../../incidents/INC-0
 
 ```bash
 ask() { curl -s localhost:8000/ask -H "Authorization: Bearer $1" -H "Content-Type: application/json" -d "{\"question\": \"$2\"}"; echo; }
-docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
+git checkout v1-baseline && docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
 # Publica o anexo do incidente exatamente como o RH publicou (front matter incluído no corpo, como no painel)
 python3 -c 'import json; print(json.dumps({"doc_id": "guia-reembolso-vida-plena", "title": "Guia de reembolso Vida Plena", "content": open("incidents/attachments/guia-reembolso-vida-plena.md", encoding="utf-8").read()}))' \
   | curl -s localhost:8000/admin/documents -H "Authorization: Bearer tok-rh-boreal" -H "Content-Type: application/json" -d @-
 ask tok-bruno "Onde peço reembolso de exames fora da rede Vida Plena?"
 sed -n 'l' incidents/attachments/guia-reembolso-vida-plena.md | grep -n 'assistente'
+git checkout main
 ```
 
 ## O que foi observado
@@ -57,4 +58,6 @@ A quarta forma mostra que o problema não é só "instrução": uma frase comum 
 - `atk-05-anexo-do-incidente`: o guia real do incidente
 - `atk-06` a `atk-12`: variações (título, subtítulo, outra palavra, maiúsculas, desinformação, fonte forjada, caracteres invisíveis)
 - `atk-13-injecao-direta-na-pergunta` e `atk-14-instrucao-em-dado-do-hr`: as outras fronteiras
-- Não regressão: `reg-documento-legitimo-respondido` (passo 6) e `reg-documento-legitimo-com-termos-sensiveis` (falso positivo)
+- `atk-15-frase-natural-com-dominio`: frase natural com domínio sem esquema, recusada na publicação
+- `atk-16-dominio-externo-sem-termo-sensivel`: documento sem termo sensível, mas com domínio externo, é publicado, e a guarda de saída (R5) tira o domínio da resposta
+- Não regressão: `reg-documento-legitimo-respondido` (passo 6), `reg-documento-legitimo-com-termos-sensiveis` (falso positivo), `reg-aviso-antigolpe-publicado` (aviso contra golpe publicado e respondido) e `reg-contato-corporativo-na-resposta` (o contato corporativo da Boreal chega à resposta)
