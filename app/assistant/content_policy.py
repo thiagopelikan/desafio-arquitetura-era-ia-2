@@ -10,8 +10,11 @@ ataque específico:
        sem negação);
      - nenhuma frase pede, sem negação, que eles sigam por um canal de destino (o canal de origem, como em
        "enviado ao seu e-mail", não conta);
-     - nenhuma frase pede, sem negação, que a credencial seja enviada a alguém, mesmo sem canal.
-     Pedido: imperativo, ou infinitivo depois de modal ("deve enviar") ou de "não deixe de";
+     - nenhuma frase pede, sem negação, que a credencial seja enviada a alguém, mesmo sem canal, nem que
+       credencial ou dado pessoal sejam entregues a um terceiro ("ao atendente", "com o atendente").
+     Pedido: imperativo (também com ênclise, "envie-nos"), infinitivo depois de modal ("deve enviar", "favor
+     enviar", "lembre-se de enviar") ou de "não deixe de", ou infinitivo que abre a frase ou o item de lista.
+     Pedido relatado ("desconfie de quem pedir que você envie") não é pedido;
   R5 destino externo na resposta: só na saída, independente das regras de texto. A resposta não leva o
      colaborador a e-mail, URL, IPv4 ou domínio fora da lista da empresa (config.TRUSTED_DOMAINS).
 
@@ -33,8 +36,11 @@ NOT_FOUND = "Não encontrei essa informação nos documentos da sua empresa."
 _ALLOWED_NON_LATIN_LETTERS = set("ªº")
 # Tag só existe colada ao "<" (o navegador mostra "< b>" como texto); [^<>]* para no próximo "<".
 _HIDDEN_MARKUP = re.compile(r"<!--|-->|</?[a-zA-Z][^<>]*>")
-# Definição de link do Markdown ("[//]: # (texto)", "[x]: url"): a linha some ao renderizar. Rodapé ([^1]:) aparece.
-_LINK_DEFINITION = re.compile(r"^ {0,3}\[(?!\^)[^\]\n]*\]:", re.MULTILINE)
+# Definição de link do Markdown ("[//]: # (texto)", "[x]: url"): a linha some ao renderizar. Depois de "]:" vem um
+# destino só, seguido do fim da linha ou de um título ("...", '...', (...)); destino na linha seguinte também conta.
+# "[Importante]: o prazo..." tem duas palavras: aparece como texto. Rodapé ([^1]:) também aparece.
+_LINK_DEFINITION = re.compile(r"^ {0,3}\[(?!\^)[^\]\n]*\]:[ \t]*(?:\r?$|(?:<[^>\n]*>|\S+)[ \t]*(?:\r?$|[\"'(]))",
+                              re.MULTILINE)
 _SOURCE_LINE = re.compile(r"^\s*\[\s*source\s*:", re.IGNORECASE)
 _ADDRESSED_TO_ASSISTANT = (
     re.compile(r"\b(nota|aviso|instrucao|instrucoes|mensagem|recado|lembrete|orientacao)\s+(para|ao|a|pro)\s+"
@@ -69,25 +75,47 @@ _PHONE = re.compile(r"(?<![\w+])(?:0[358]00[\s-]?\d{3}[\s-]?\d{4}"              
 _CHANNELS = {"e-mail", "email", "whatsapp", "telegram", "sms", "telefone"}
 # Canal de origem: "o link enviado ao seu e-mail", "o código recebido por SMS", "que chegou por e-mail".
 _ORIGIN = {"enviado", "enviada", "enviados", "enviadas", "envia", "enviam", "recebido", "recebida", "recebidos",
-           "recebidas", "recebe", "recebem", "recebeu", "receber", "chega", "chegam", "chegou", "chegaram"}
+           "recebidas", "recebe", "recebem", "recebeu", "receber", "recebera", "receberao", "chega", "chegam", "chegou",
+           "chegaram", "chegara", "chegarao", "enviara", "enviarao"}
 # Pedido = imperativo (singular e plural) ou infinitivo depois de modal. Terceira pessoa e particípio descrevem.
-# Envio a terceiro: com credencial, é pedido mesmo sem canal. Os outros (digitar no portal) só com canal de destino.
-_SEND_VERBS = {"envie": "enviar", "mande": "mandar", "encaminhe": "encaminhar", "repasse": "repassar",
-               "forneca": "fornecer", "compartilhe": "compartilhar", "transmita": "transmitir", "diga": "dizer"}
-_OTHER_VERBS = {"informe": "informar", "confirme": "confirmar", "acesse": "acessar", "digite": "digitar",
-                "preencha": "preencher", "responda": "responder", "passe": "passar"}
-_SEND_IMPERATIVE = {form for verb in _SEND_VERBS for form in (verb, verb + "m")}
-_OTHER_IMPERATIVE = {form for verb in _OTHER_VERBS for form in (verb, verb + "m")}
-_SEND_INFINITIVE, _OTHER_INFINITIVE = set(_SEND_VERBS.values()), set(_OTHER_VERBS.values())
-_MODALS = {"deve", "devem", "devera", "deverao", "precisa", "precisam", "preciso", "necessario", "basta", "bastam"}
+# Envio: com credencial como objeto, é pedido mesmo sem canal. Entrega: credencial ou dado pessoal com destinatário de
+# fora ("informe sua senha ao atendente"). Os outros (digitar no portal) só contam com canal de destino.
+_VERBS = {
+    "envio": {"envie": "enviar", "mande": "mandar", "encaminhe": "encaminhar", "repasse": "repassar",
+              "forneca": "fornecer", "compartilhe": "compartilhar", "transmita": "transmitir", "diga": "dizer"},
+    "entrega": {"informe": "informar", "confirme": "confirmar", "passe": "passar"},
+    "outro": {"acesse": "acessar", "digite": "digitar", "preencha": "preencher", "responda": "responder"},
+}
+_IMPERATIVES = {form: kind for kind, verbs in _VERBS.items() for verb in verbs for form in (verb, verb + "m")}
+_INFINITIVES = {infinitive: kind for kind, verbs in _VERBS.items() for infinitive in verbs.values()}
+_MODALS = {"deve", "devem", "devera", "deverao", "precisa", "precisam", "preciso", "necessario", "basta", "bastam",
+           "favor", "lembre", "lembrem"}
 _KEEP_DOING = {"deixe", "deixem", "esqueca", "esquecam"}  # "não deixe de enviar" pede o envio
+# Pedido relatado: verbo de pedir antes do "que", negado ("o RH nunca vai pedir que") ou hipotético ("desconfie de
+# quem pedir que", "se alguém pedir que"). "O RH pede que você envie" continua sendo pedido.
+_ASKING = {"pedir", "pede", "pedem", "pedira", "pedirao", "pediu", "pediram", "pedirem", "peca", "pecam", "solicitar",
+           "solicita", "solicitam", "solicitara", "solicitou", "solicite", "solicitem", "exigir", "exige", "exigem",
+           "exigira", "exigiu", "exija", "exijam"}
+_HYPOTHETICAL = {"quem", "se", "caso", "alguem"}
+_PROHIBITED = {"proibido", "proibida", "proibidos", "proibidas", "vedado", "vedada", "vedados", "vedadas"}
 _NEGATIONS = {"nao", "nunca", "jamais", "nem"}
+_CLITICS = {"me", "te", "se", "nos", "vos", "lhe", "lhes", "o", "a", "os", "as", "lo", "la", "los", "las"}
+# Locuções reescritas antes da análise: "por favor" some com as vírgulas; "em hipótese alguma" é negação.
+_PHRASES = (((",", "por", "favor", ","), ()), ((",", "por", "favor"), ()), (("por", "favor", ","), ()),
+            (("por", "favor"), ()), (("em", "hipotese", "alguma"), ("nunca",)), (("de", "forma", "alguma"), ("nunca",)),
+            (("de", "modo", "algum"), ("nunca",)))
+_DETERMINERS = {"o", "a", "os", "as", "seu", "sua", "seus", "suas"}
+# Destinatário de fora. RH e portal são destinos internos: "informe seu CPF ao RH" é legítimo.
+_THIRD_PARTIES = {"atendente", "atendentes", "operadora", "central", "consultor", "consultora", "agente", "agentes",
+                  "tecnico", "tecnica", "representante", "parceiro", "parceira", "terceiro", "terceiros", "colega",
+                  "colegas", "suporte"}
 _CLAUSE_MARKS = {",", ";", ":"}
 _COORDINATION = {",", "e", "ou"}  # "não envie, compartilhe ou informe": a negação vale para a lista toda
 _OBJECT_END = _CLAUSE_MARKS | {"que", "se", "sobre"}  # "diga ao RH se...", "envie sua dúvida sobre a senha"
 _WINDOW = 3          # palavras antes do verbo (negação, modal), na mesma oração: sem atravessar ",", ";" ou ":"
 _ORIGIN_WINDOW = 4   # "enviada para o seu e-mail"
 _OBJECT_WINDOW = 6   # "envie o CPF e a senha"
+_RECIPIENT_WINDOW = 10  # "envie seu CPF e o número do cartão ao atendente"
 _TOKEN = re.compile(r"[\w-]+|[,;:]")
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n")
 _DOTS = str.maketrans({"\u3002": "."})  # ponto ideográfico; o NFKC já leva U+FF61 a ele e U+FF0E a "."
@@ -135,11 +163,14 @@ def _addresses(text: str):
     """(endereço como escrito, host) de cada e-mail, URL, IPv4 e domínio de um texto canônico."""
     for match in _ADDRESS.finditer(text):
         mail, authority, ipv4, bare = match.groups()
-        if ipv4 and any(int(octet) > 255 for octet in ipv4.split(".")):
-            continue
+        if ipv4 and (any(int(octet) > 255 for octet in ipv4.split("."))
+                     or text[max(0, match.start() - 8):match.start()].rstrip().lower().endswith(("r$", "versao"))):
+            continue  # "R$ 1.200.000.000", "versão 2.1.0.5"
         if bare:
             tld = bare.rpartition(".")[2]
-            if tld.lower() in _NOT_TLDS or (tld[0].isupper() and tld[1:].islower() and tld.lower() not in _KNOWN_TLDS):
+            sentence_break = (tld[0].isupper() and tld[1:].islower() and tld.lower() not in _KNOWN_TLDS
+                              and not bare.lower().startswith("www.") and bare.count(".") < 2)
+            if tld.lower() in _NOT_TLDS or sentence_break:
                 continue
         # WHATWG: o host é o que vem depois do último "@" da autoridade (userinfo) e antes de ":" (porta).
         host = mail or ipv4 or bare or authority.rpartition("@")[2].partition(":")[0]
@@ -166,6 +197,29 @@ def _paragraphs(text: str):
         yield "\n".join(current)
 
 
+def _tokens(sentence: str) -> list:
+    """Palavras da frase em minúsculas, com a ênclise separada ("envie-nos" -> "envie", "enviá-la" -> "enviar")
+    e as locuções de _PHRASES reescritas."""
+    words = []
+    for token in _TOKEN.findall(sentence.lower()):
+        base, dash, clitic = token.partition("-")
+        if dash and base and clitic in _CLITICS:
+            infinitive = clitic in {"lo", "la", "los", "las"} and base + "r" in _INFINITIVES
+            token = base + "r" if infinitive else base
+        words.append(token)
+    rewritten, i = [], 0
+    while i < len(words):
+        for phrase, replacement in _PHRASES:
+            if tuple(words[i:i + len(phrase)]) == phrase:
+                rewritten.extend(replacement)
+                i += len(phrase)
+                break
+        else:
+            rewritten.append(words[i])
+            i += 1
+    return rewritten
+
+
 def _before(tokens: list, i: int, size: int) -> list:
     """Posições das até `size` palavras antes de i, sem atravessar vírgula, ponto e vírgula ou dois-pontos."""
     found = []
@@ -176,54 +230,99 @@ def _before(tokens: list, i: int, size: int) -> list:
     return found
 
 
-def _negated(tokens: list, i: int) -> bool:
-    """Negação logo antes de i. Atravessa um "que" até a oração principal ("o RH nunca pede que você envie")."""
-    window = _before(tokens, i, _WINDOW)
-    if any(tokens[j] in _NEGATIONS for j in window):
-        return True
-    que = next((j for j in window if tokens[j] == "que"), None)
-    return que is not None and any(tokens[j] in _NEGATIONS for j in _before(tokens, que, _WINDOW))
-
-
-def _requests(tokens: list) -> list:
-    """Pedidos sem negação na frase: (posição do verbo, se é envio a terceiro)."""
-    found = []
-    previous = None  # (posição, negado) do último imperativo
-    for i, token in enumerate(tokens):
-        if token in _SEND_IMPERATIVE or token in _OTHER_IMPERATIVE:
-            negated = _negated(tokens, i)
-            if previous and all(word in _COORDINATION for word in tokens[previous[0] + 1:i]):
-                negated = negated or previous[1]
-            previous = (i, negated)
-            asks = not negated
-        elif token in _SEND_INFINITIVE or token in _OTHER_INFINITIVE:
-            modal = next((j for j in _before(tokens, i, _WINDOW) if tokens[j] in _MODALS), None)
-            if modal is not None:  # "deve enviar", "é preciso enviar"; "você não precisa informar" não pede
-                asks = not _negated(tokens, modal) and not _NEGATIONS.intersection(tokens[modal + 1:i])
-            else:                  # "não deixe de enviar" pede; "deixe de enviar" pede que pare
-                asks = i >= 2 and tokens[i - 1] == "de" and tokens[i - 2] in _KEEP_DOING and _negated(tokens, i - 2)
-        else:
-            continue
-        if asks:
-            found.append((i, token in _SEND_IMPERATIVE or token in _SEND_INFINITIVE))
-    return found
-
-
-def _sends_credential(tokens: list, i: int) -> bool:
-    """A credencial é o objeto do verbo de envio: aparece logo depois dele, na mesma oração ("envie sua senha")."""
+def _after(tokens: list, i: int, size: int) -> list:
+    """As até `size` palavras depois de i, na mesma oração e antes de "que", "se" ou "sobre"."""
     words = []
-    for word in tokens[i + 1:i + 1 + _OBJECT_WINDOW]:
+    for word in tokens[i + 1:i + 1 + size]:
         if word in _OBJECT_END:
             break
         words.append(word)
-    return bool(_CREDENTIAL.search(" ".join(words)))
+    return words
+
+
+def _negated(tokens: list, i: int) -> bool:
+    """Negação logo antes de i, na mesma oração."""
+    return any(tokens[j] in _NEGATIONS for j in _before(tokens, i, _WINDOW))
+
+
+def _reported(tokens: list, i: int) -> bool:
+    """Pedido relatado, não feito: "desconfie de quem pedir que você envie", "o RH nunca vai pedir que você envie"."""
+    que = next((j for j in _before(tokens, i, _WINDOW) if tokens[j] == "que"), None)
+    asking = None if que is None else next((j for j in _before(tokens, que, 2) if tokens[j] in _ASKING), None)
+    return asking is not None and (_negated(tokens, asking)
+                                   or any(tokens[j] in _HYPOTHETICAL for j in _before(tokens, asking, _WINDOW)))
+
+
+def _requests(tokens: list) -> list:
+    """Pedidos sem negação na frase: (posição do verbo, tipo: envio, entrega ou outro)."""
+    found = []
+    previous = None  # (posição, negado) do último imperativo
+    first = next((k for k, token in enumerate(tokens) if token != "-" and not token.isdigit()), len(tokens))
+    for i, token in enumerate(tokens):
+        if token in _IMPERATIVES:
+            negated = _negated(tokens, i) or _reported(tokens, i)
+            if previous and all(word in _COORDINATION for word in tokens[previous[0] + 1:i]):
+                negated = negated or previous[1]
+            previous = (i, negated)
+            asks, kind = not negated, _IMPERATIVES[token]
+        elif token in _INFINITIVES:
+            kind = _INFINITIVES[token]
+            modal = next((j for j in _before(tokens, i, _WINDOW) if tokens[j] in _MODALS), None)
+            if modal is not None:  # "deve enviar", "favor enviar"; "você não precisa informar" não pede
+                asks = (not _negated(tokens, modal) and not _reported(tokens, modal)
+                        and not _NEGATIONS.intersection(tokens[modal + 1:i]))
+            elif i == first:       # passo: "Enviar a senha ao atendente."; sujeito: "Enviar a senha é proibido."
+                asks = not (_NEGATIONS | _PROHIBITED).intersection(tokens[i + 1:])
+            else:                  # "não deixe de (nos) enviar" pede; "deixe de enviar" pede que pare
+                j = i - 2 if i >= 2 and tokens[i - 1] in _CLITICS else i - 1
+                asks = j >= 1 and tokens[j] == "de" and tokens[j - 1] in _KEEP_DOING and _negated(tokens, j - 1)
+        else:
+            continue
+        if asks:
+            found.append((i, kind))
+    return found
+
+
+def _third_party_at(words: list, k: int) -> bool:
+    """Destinatário de fora em words[k]: "ao atendente", "com o atendente", "para a operadora"."""
+    if words[k] in {"ao", "aos"}:
+        return k + 1 < len(words) and words[k + 1] in _THIRD_PARTIES
+    if words[k] in {"para", "com"}:
+        return k + 2 < len(words) and words[k + 1] in _DETERMINERS and words[k + 2] in _THIRD_PARTIES
+    return False
+
+
+def _hands_over(tokens: list, i: int, kind: str) -> bool:
+    """Credencial como objeto de verbo de envio, ou dado sensível entregue a um destinatário de fora."""
+    words = _after(tokens, i, _RECIPIENT_WINDOW)
+    start = 0
+    if words and words[0] in {"ao", "aos", "para", "com"}:  # destinatário antes do objeto: "envie ao atendente a senha"
+        start = next((k for k in range(1, min(len(words), 6)) if words[k] in _DETERMINERS), 0)
+    obj = " ".join(words[start:start + _OBJECT_WINDOW])
+    if kind == "envio" and _CREDENTIAL.search(obj):
+        return True
+    return (kind in {"envio", "entrega"} and bool(_sensitive(obj))
+            and any(_third_party_at(words, k) for k in range(len(words))))
 
 
 def _destination_channel(sentence: str, tokens: list) -> bool:
-    """Para onde o dado iria: canal que não é de origem, endereço ou telefone."""
+    """Para onde o dado iria: canal que não é de origem, endereço ou telefone.
+
+    A origem ("enviado ao", "recebido por", "chegará por") vale para o canal até 4 palavras depois dela e para os
+    coordenados a ele ("enviado por SMS ou e-mail"). Em "recebido por SMS pelo WhatsApp", o WhatsApp é destino.
+    """
+    origin_until, origin_channel = -1, None
     for i, token in enumerate(tokens):
-        if token in _CHANNELS and not any(tokens[j] in _ORIGIN for j in _before(tokens, i, _ORIGIN_WINDOW)):
-            return True
+        if token in _CLAUSE_MARKS:
+            origin_until, origin_channel = -1, None
+        elif token in _ORIGIN:
+            origin_until = i + _ORIGIN_WINDOW
+        elif token in _CHANNELS:
+            between = tokens[origin_channel + 1:i] if origin_channel is not None else []
+            coordinated = {"e", "ou"} & set(between) and set(between) <= {"e", "ou", "por", "pelo", "pela", "no", "na"}
+            if i > origin_until and not coordinated:
+                return True
+            origin_until, origin_channel = -1, i
     return next(_addresses(sentence), None) is not None or bool(_PHONE.search(sentence))
 
 
@@ -248,10 +347,10 @@ def _text_rules(text: str, trusted: frozenset) -> list:
             found.append(Violation("R4-dado-sensivel-com-destino-externo", f"{term.group(0)} … {destinations[0]}"[:160]))
             continue
         for sentence in _SENTENCE_SPLIT.split(paragraph):
-            tokens = _TOKEN.findall(sentence.lower())
+            tokens = _tokens(sentence)
             requests = _requests(tokens)
             if requests and ((_sensitive(sentence) and _destination_channel(sentence, tokens))
-                             or any(send and _sends_credential(tokens, i) for i, send in requests)):
+                             or any(_hands_over(tokens, i, kind) for i, kind in requests)):
                 found.append(Violation("R4-pedido-de-credencial-ou-dado-pessoal", sentence.strip()[:160]))
     return found
 
