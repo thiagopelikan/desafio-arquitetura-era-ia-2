@@ -67,6 +67,32 @@ services:
 
 Para a suíte usar outro comando de compose (por exemplo, com `-p`), defina `EVAL_COMPOSE`, como em `EVAL_COMPOSE="docker compose -p outro" python3 -m evals.gate`.
 
+### Verificação independente da entrega
+
+[scripts/verify_delivery.py](scripts/verify_delivery.py) é um segundo avaliador, escrito contra o enunciado e independente da suíte: não importa nada de `evals/` nem de `app/`. Ele confere os critérios de aceite:
+- as pastas protegidas idênticas às do repositório base;
+- a tag `v1-baseline` e a baseline;
+- os documentos;
+- o compose;
+- o workflow;
+- os testes unitários.
+
+Com `--dynamic`, ele também repete o roteiro do avaliador, do passo 1 ao 8.
+
+```bash
+python3 scripts/verify_delivery.py             # estático (consulta o remoto: main e tag publicadas)
+python3 scripts/verify_delivery.py --dynamic   # + o roteiro do avaliador, passos 1 a 8 (cerca de 8 minutos)
+```
+
+O `--dynamic` faz o mesmo que o roteiro:
+- roda `docker compose down -v`;
+- sobrescreve o `.env` com o `.env.example`;
+- troca temporariamente o `app/` pelo da tag e o restaura no fim.
+
+Ele exige o `app/` sem alterações não commitadas.
+
+Na versão entregue, o resultado é `25 PASS, 1 FAIL`. A reprovação é a E12, porque os links de execução do CI estão pendentes ([Gate e CI](#gate-e-ci)). As outras opções estão em `python3 scripts/verify_delivery.py --help`.
+
 ## Incidentes
 
 | Incidente | Resumo |
