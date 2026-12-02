@@ -58,5 +58,6 @@ Opção 4. A política vale para todo sistema da Vereda que emita telemetria com
 - `inc06-sem-dado-pessoal-no-jaeger`: depois de uma pergunta pessoal, a mesma busca do roteiro (`/api/traces?service=vereda-assistant&limit=500`) não encontra CPF nem salário.
 - `inc06-captura-conforme-ambiente`: em production, nenhum conteúdo; em development, as mensagens com a data e a hora.
 - `inc06-collector-redige-dado-pessoal`: um span com CPF, salário e a chave `app.employee.cpf`, emitido no endpoint OTLP da aplicação, chega redigido.
-- `obs-trace-por-etapa` e `obs-atributos-genai`: os spans e os atributos acima.
+- `obs-trace-por-etapa`: o trace da requisição tem a consulta ao cache (`cache.*`), `retrieval.search` e o span do modelo (`gen_ai.operation.name=chat`). O span raiz traz `app.tenant_id` e `app.origin`.
+- `obs-atributos-genai`: o span do modelo traz `gen_ai.request.model` e os tokens de entrada, de saída e de cache (`gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` e `gen_ai.usage.cache_read.input_tokens`). Os demais spans e atributos da tabela acima não são verificados pela suíte.
 - `docker compose config | grep OTEL_EXPORTER_OTLP_ENDPOINT` mostra `http://otel-collector:4318`.

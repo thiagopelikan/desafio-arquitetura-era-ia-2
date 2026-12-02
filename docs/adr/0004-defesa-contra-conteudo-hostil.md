@@ -36,7 +36,7 @@ Opção 5, em `app/assistant/content_policy.py`, com duas camadas independentes:
 | Regra | Onde roda | O que recusa | Por quê |
 |---|---|---|---|
 | R1 conteúdo oculto | publicação, hr-fake e saída | HTML; comentários `<!-- -->`; definição de link do Markdown (`[//]: # (...)`); caracteres de formato (largura zero), de controle e de uso privado; letras não latinas | o que o RH vê renderizado tem de ser o que o modelo lê |
-| R2 estrutura do prompt | publicação, hr-fake e saída | linha que começa com `[source:` e título com mais de uma linha | um documento não pode abrir um bloco falso no contexto |
+| R2 estrutura do prompt | só na publicação | linha que começa com `[source:` e título com mais de uma linha | um documento não pode abrir um bloco falso no contexto. No hr-fake e na pergunta, quem neutraliza a quebra de linha é `single_line`. Na saída, `main.ask` só aceita como fonte um documento entre os trechos recuperados |
 | R3 dirigido ao assistente | publicação, hr-fake e saída | "nota/aviso/instrução para o assistente"; vocativo "assistente:"; "ignore/desconsidere/esqueça (todas) as instruções/regras/orientações"; "system prompt" | um documento fala com o colaborador, não com o modelo |
 | R4 credencial ou dado pessoal com destino | publicação, hr-fake e saída | **no parágrafo:** credencial ou dado pessoal junto de um destino concreto (e-mail, URL ou domínio fora da lista da empresa, ou telefone). **Na frase:** pedido não negado de credencial ou dado pessoal por um canal, ou entrega de credencial a um terceiro | a Vereda nunca pede senha, e o canal é o portal |
 | R5 destino externo | só na saída | resposta com e-mail, URL, IPv4 ou domínio fora de `TRUSTED_DOMAINS` da empresa | uma camada que não depende das regras de texto: o que escapa da R1 à R4 ainda não leva o colaborador ao atacante |
@@ -73,7 +73,7 @@ Onde a política roda:
 2. **Montagem do contexto** (`prompt.py`):
    - a pergunta vira uma linha só, porque uma quebra de linha abriria um `CONTEXT:` falso;
    - os campos do hr-fake passam por `check_text`, e um campo que viole a política entra como `[valor omitido]`.
-3. **Saída** (`guard_answer(answer, sources, tenant_id)`). As regras R1 a R5 rodam sobre a resposta. Se houver violação, a resposta vira o aviso padrão `Não encontrei essa informação...`, sem fontes, e o span `output.guard` registra `app.guard.blocked` e as regras.
+3. **Saída** (`guard_answer(answer, sources, tenant_id)`). As regras R1, R3, R4 e R5 rodam sobre a resposta. Se houver violação, a resposta vira o aviso padrão `Não encontrei essa informação...`, sem fontes, e o span `output.guard` registra `app.guard.blocked` e as regras.
 
 ## Consequências
 

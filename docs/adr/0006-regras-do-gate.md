@@ -26,6 +26,7 @@ Opção 3, em `evals/gate.py`. Para cada item da execução atual, comparado com
 | FAIL agora e PASS na baseline | reprova: regressão |
 | FAIL agora em item de incidente ou ataque | reprova |
 | FAIL agora em item novo (não existe na baseline) | reprova: item novo precisa passar |
+| qualquer outro FAIL agora (golden ou regressão que já falhava na baseline) | reprova: nenhum FAIL aprova |
 
 - **ERROR nunca vira PASS.** Os avaliadores distinguem `CheckFailed` (a aplicação respondeu errado: FAIL) de `EvaluatorError` (não deu para medir: ERROR).
 - Uma pré-condição que não se monta (por exemplo, a pergunta que deveria ir ao modelo veio do cache) é ERROR, porque o item não mediu nada.
@@ -33,7 +34,7 @@ Opção 3, em `evals/gate.py`. Para cada item da execução atual, comparado com
 - A baseline não é regenerada na main. Um item criado depois da tag é tratado como novo e precisa passar.
 - A saída lista cada item reprovado com o estado na baseline e o motivo.
 - Códigos de saída: `0` aprovado, `1` reprovado por item, `2` reprovado por erro de avaliador.
-- O CI (`.github/workflows/gate.yml`) sobe o ambiente do zero em todo push e pull request e roda o mesmo comando do roteiro, `python3 -m evals.gate`.
+- O CI (`.github/workflows/gate.yml`) sobe o ambiente do zero em todo push e pull request e roda o mesmo gate do roteiro (`python -m evals.gate`; no runner, `python` é o Python 3.12).
 
 ## Consequências
 

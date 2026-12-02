@@ -35,5 +35,8 @@ Na serialização do provider (`<|system|>\n...`), os 5.771 caracteres anteriore
 ## Evidência
 
 - `inc04-prefixo-reaproveitado`: depois do reset do provider, duas perguntas seguidas ao modelo; a chamada `answer` mais recente tem `cached_tokens >= 1024` (passo 5 do roteiro).
-- `inc06-captura-conforme-ambiente`, em development: `gen_ai.input.messages` traz `Data e hora atual: AAAA-MM-DDTHH:MM`, com a data e a hora correntes.
+- `app/tests/test_prompt.py`, `test_date_and_time_are_still_sent`: toda chamada leva `Data e hora atual`. O teste roda sem ambiente.
+- `inc06-captura-conforme-ambiente`:
+  - em development, `gen_ai.input.messages` traz `Data e hora atual: AAAA-MM-DDTHH:MM`, e o item confere que a data é a de hoje, com tolerância de um dia;
+  - em production, que é o padrão do gate, o mesmo item prova o contrário: o trace não guarda conteúdo.
 - Pela borda: `curl -s "localhost:8090/admin/calls?last=10"` mostra `"cached_tokens": 1408` na segunda chamada `answer`.
