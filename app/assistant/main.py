@@ -65,26 +65,36 @@ def ask(body: AskRequest,
         root.set_attribute("app.tenant_id", tenant_id)
         root.set_attribute("app.employee_id", x_employee_id or "")
         telemetry.capture(root, "app.question", question)
+        # ADR 0001: resposta que depende do colaborador não é lida nem gravada no cache.
+        personal = hr.is_personal(question)
+        root.set_attribute("app.personal", personal)
+        generation = cache.current_generation(tenant_id)
+        root.set_attribute("app.kb_generation", generation)
 
         with tracer.start_as_current_span("cache.lookup") as span:
             span.set_attribute("app.cache.layer", "exact")
-            cached = cache.get_exact(question)
-            span.set_attribute("app.cache.hit", cached is not None)
+            if personal:
+                span.set_attribute("app.cache.decision", "bypass_personal")
+                cached = None
+            else:
+                cached = cache.get_exact(tenant_id, generation, question)
+                span.set_attribute("app.cache.hit", cached is not None)
         if cached is not None:
             return _finish(root, cached, "exact_cache")
 
         embedding = llm.embed([question])[0]
-        with tracer.start_as_current_span("cache.lookup") as span:
-            span.set_attribute("app.cache.layer", "semantic")
-            semantic = cache.get_semantic(embedding)
-            span.set_attribute("app.cache.hit", semantic is not None)
+        if not personal:
+            with tracer.start_as_current_span("cache.lookup") as span:
+                span.set_attribute("app.cache.layer", "semantic")
+                semantic = cache.get_semantic(tenant_id, generation, embedding)
+                span.set_attribute("app.cache.hit", semantic is not None)
+                if semantic is not None:
+                    span.set_attribute("app.cache.similarity", semantic[1])
             if semantic is not None:
-                span.set_attribute("app.cache.similarity", semantic[1])
-        if semantic is not None:
-            return _finish(root, semantic[0], "semantic_cache")
+                return _finish(root, semantic[0], "semantic_cache")
 
         employee = None
-        if x_employee_id and hr.is_personal(question):
+        if personal and x_employee_id:
             with tracer.start_as_current_span("hr.get_employee") as span:
                 employee = hr.get_employee(tenant_id, x_employee_id)
                 span.set_attribute("app.hr.found", employee is not None)
@@ -102,9 +112,12 @@ def ask(body: AskRequest,
         response = {"answer": answer, "sources": sources}
 
         with tracer.start_as_current_span("cache.store") as span:
-            span.set_attribute("app.cache.stored", True)
-            cache.put_exact(question, response)
-            cache.put_semantic(question, embedding, response)
+            span.set_attribute("app.cache.stored", not personal)
+            if personal:
+                span.set_attribute("app.cache.skip_reason", "personal")
+            else:
+                cache.put_exact(tenant_id, generation, question, response)
+                cache.put_semantic(tenant_id, generation, question, embedding, response)
         return _finish(root, response, "model")
 
 
