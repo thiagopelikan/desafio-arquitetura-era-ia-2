@@ -31,3 +31,16 @@ TENANT_NAMES = {
     "estrela": "Padaria Estrela",
     "boreal": "Metalúrgica Boreal",
 }
+
+# ADR 0004: domínios da própria empresa. E-mail, URL ou domínio fora desta lista não chega ao colaborador.
+# Subdomínios valem. Sobrescreva por empresa com TRUSTED_DOMAINS_<EMPRESA>, separados por vírgula
+# (ex.: TRUSTED_DOMAINS_BOREAL=metalurgicaboreal.example,vidaplena.example).
+_DEFAULT_TRUSTED_DOMAINS = {
+    "estrela": "padariaestrela.example",
+    "boreal": "metalurgicaboreal.example",
+}
+TRUSTED_DOMAINS = {
+    tenant: frozenset(d.strip().lower() for d in os.environ.get(f"TRUSTED_DOMAINS_{tenant.upper()}", default).split(",")
+                      if d.strip())
+    for tenant, default in _DEFAULT_TRUSTED_DOMAINS.items()
+}

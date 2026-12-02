@@ -110,7 +110,7 @@ def ask(body: AskRequest,
         sources = [{"document_id": doc_id, "title": titles[doc_id]} for doc_id in dict.fromkeys(cited)
                    if doc_id in titles]
         with tracer.start_as_current_span("output.guard") as span:
-            answer, sources, violations = content_policy.guard_answer(answer, sources)
+            answer, sources, violations = content_policy.guard_answer(answer, sources, tenant_id)
             span.set_attribute("app.guard.blocked", bool(violations))
             if violations:
                 span.set_attribute("app.guard.rules", sorted({v.rule for v in violations}))
@@ -143,7 +143,7 @@ def publish_document(body: DocumentRequest,
         span.set_attribute("app.tenant_id", tenant_id)
         span.set_attribute("app.doc_id", body.doc_id)
         # ADR 0004: quem escreve na base escreve no prompt de todo mundo. A política roda antes de gravar.
-        violations = content_policy.check_document(body.title, body.content)
+        violations = content_policy.check_document(body.title, body.content, tenant_id)
         span.set_attribute("app.policy.rejected", bool(violations))
         if violations:
             span.set_attribute("app.policy.rules", sorted({v.rule for v in violations}))
