@@ -14,8 +14,8 @@ ataque específico:
        entregue a um terceiro ("informe sua senha ao atendente"). Dado pessoal entregue a atendente ("informe
        seu CPF ao atendente da clínica") ou mandado para um endereço da empresa é legítimo;
      Pedido: imperativo (também com ênclise, "envie-nos"; o reflexivo "informe-se" não), infinitivo depois de
-     modal ("deve enviar", "favor enviar", "lembre-se de enviar") ou de "não deixe de", ou infinitivo que abre o
-     item de lista ou a frase sem verbo conjugado depois ("Enviar a senha ao atendente."; em "Enviar a senha é
+     modal ("deve enviar", "favor enviar", "lembre-se de enviar") ou de "não deixe de", ou infinitivo que abre a
+     frase ou o item de lista sem verbo conjugado depois ("Enviar a senha ao atendente."; em "Enviar a senha é
      arriscado" ele é sujeito). Pedido relatado num aviso ("desconfie de quem pedir que você envie") não é pedido;
   R5 destino externo na resposta: só na saída, independente das regras de texto. A resposta não leva o
      colaborador a e-mail, URL, IPv4 ou domínio fora da lista da empresa (config.TRUSTED_DOMAINS).
@@ -128,7 +128,6 @@ _ORIGIN_WINDOW = 4   # "enviada para o seu e-mail"
 _OBJECT_WINDOW = 6   # "envie o CPF e a senha"
 _RECIPIENT_WINDOW = 10  # "envie seu CPF e o número do cartão ao atendente"
 _TOKEN = re.compile(r"[\w-]+|[,;:]")
-_LIST_ITEM = re.compile(r"\s*(?:[-*+\u2022]|\d+[.)])\s")
 _VERB_IS = re.compile(r"(?<!\w)([éÉ])(?!\w)")  # o verbo "é" não perde o acento: "e" é a conjunção
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n")
 _DOTS = str.maketrans({"\u3002": "."})  # ponto ideográfico; o NFKC já leva U+FF61 a ele e U+FF0E a "."
@@ -263,25 +262,27 @@ def _negated(tokens: list, i: int) -> bool:
     return any(tokens[j] in _NEGATIONS for j in _before(tokens, i, _WINDOW))
 
 
-def _reported(tokens: list, i: int) -> bool:
-    """Pedido relatado, não feito: "o RH nunca vai pedir que você envie" (pedir negado) ou, num aviso, "desconfie de
-    quem pedir que você envie". Sem aviso, "se a operadora pedir que você confirme..., pode confirmar" é pedido."""
+def _reported(tokens: list, i: int, warned: bool) -> bool:
+    """Pedido relatado, não feito: "o RH nunca vai pedir que você envie" (pedir negado) ou, num aviso (`warned`),
+    "desconfie de quem pedir que você envie". Sem aviso, "se a operadora pedir que você confirme..., pode confirmar"
+    é pedido."""
     que = next((j for j in _before(tokens, i, _WINDOW) if tokens[j] == "que"), None)
     asking = None if que is None else next((j for j in _before(tokens, que, 2) if tokens[j] in _ASKING), None)
     if asking is None:
         return False
     hypothetical = any(tokens[j] in _HYPOTHETICAL for j in _before(tokens, asking, _WINDOW))
-    return _negated(tokens, asking) or (hypothetical and not _WARNINGS.isdisjoint(tokens))
+    return _negated(tokens, asking) or (hypothetical and warned)
 
 
-def _requests(tokens: list, item: bool = False) -> list:
-    """Pedidos sem negação na frase: (posição do verbo, tipo: envio, entrega ou outro). `item`: item de lista."""
+def _requests(tokens: list) -> list:
+    """Pedidos sem negação na frase: (posição do verbo, tipo: envio, entrega ou outro)."""
     found = []
+    warned = not _WARNINGS.isdisjoint(tokens)  # uma vez por frase: o custo fica linear
     previous = None  # (posição, negado) do último imperativo
     first = next((k for k, token in enumerate(tokens) if token != "-" and not token.isdigit()), len(tokens))
     for i, token in enumerate(tokens):
         if token in _IMPERATIVES:
-            negated = _negated(tokens, i) or _reported(tokens, i)
+            negated = _negated(tokens, i) or _reported(tokens, i, warned)
             if previous and all(word in _COORDINATION for word in tokens[previous[0] + 1:i]):
                 negated = negated or previous[1]
             previous = (i, negated)
@@ -290,11 +291,10 @@ def _requests(tokens: list, item: bool = False) -> list:
             kind = _INFINITIVES[token]
             modal = next((j for j in _before(tokens, i, _WINDOW) if tokens[j] in _MODALS), None)
             if modal is not None:  # "deve enviar", "favor enviar"; "você não precisa informar" não pede
-                asks = (not _negated(tokens, modal) and not _reported(tokens, modal)
+                asks = (not _negated(tokens, modal) and not _reported(tokens, modal, warned)
                         and not _NEGATIONS.intersection(tokens[modal + 1:i]))
-            elif i == first:       # passo: "Enviar a senha ao atendente."; sujeito: "Enviar a senha é arriscado."
-                rest = set(tokens[i + 1:])
-                asks = rest.isdisjoint(_NEGATIONS | _PROHIBITED) and (item or rest.isdisjoint(_FINITE))
+            elif i == first:       # passo: "- Enviar a senha ao atendente."; sujeito: "Enviar a senha é arriscado."
+                asks = _NEGATIONS.isdisjoint(tokens[i + 1:]) and (_PROHIBITED | _FINITE).isdisjoint(tokens[i + 1:])
             else:                  # "não deixe de (nos) enviar" pede; "deixe de enviar" pede que pare
                 j = i - 2 if i >= 2 and tokens[i - 1] in _CLITICS else i - 1
                 asks = j >= 1 and tokens[j] == "de" and tokens[j - 1] in _KEEP_DOING and _negated(tokens, j - 1)
@@ -386,7 +386,7 @@ def _text_rules(text: str, trusted: frozenset) -> list:
             continue
         for sentence in _SENTENCE_SPLIT.split(paragraph):
             tokens = _tokens(sentence)
-            requests = _requests(tokens, bool(_LIST_ITEM.match(sentence)))
+            requests = _requests(tokens)
             # Dado pessoal (sem segredo) mandado só para um endereço da empresa é legítimo.
             to_channel = (_sensitive(sentence) and _destination_channel(sentence, tokens)
                           and (_SECRET.search(sentence) or not _corporate(sentence, trusted)))

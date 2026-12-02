@@ -138,6 +138,11 @@ LEGIT = {
                                               "consulta."),
     "B4-9 informe-se": ("Acesso", "## Senha\nInforme-se pelo e-mail do RH sobre a troca de senha."),
 }
+# Quinta rodada: o infinitivo-sujeito de B4-1 a B4-5 continua aviso dentro de item de lista.
+LEGIT.update({f"{name} em lista {marker.strip()}": (title, content.replace("\n", "\n" + marker, 1))
+              for name, (title, content) in list(LEGIT.items())
+              if name.split(" ")[0] in {"B4-1", "B4-2", "B4-3", "B4-4", "B4-5"}
+              for marker in ("- ", "* ", "1) ", "1. ")})
 # Quarta rodada, lista B4 com o contato corporativo: aceitos para a empresa dona do domínio.
 LEGIT_BOREAL = {
     "B4-10 informe-se pelo e-mail do RH": ("Acesso", "## Senha\nPara dúvidas sobre a senha, informe-se pelo e-mail "
@@ -297,7 +302,9 @@ class LinearCost(unittest.TestCase):
         "rótulos de domínio sem fim": "senha " + "a." * 24_997,
         "telefone com espaços sem fim": "senha " + "11 9 " * 9_998 + "8888",
         "autoridade de URL sem fim": "senha https://" + "a@" * 24_993,
+        "pedido relatado hipotético sem fim": "senha " + ("se pedir que diga diga diga " * 1_786)[:49_994],
     }
+    LIMITS = {"pedido relatado hipotético sem fim": 0.1}  # quinta rodada: o aviso é procurado uma vez por frase
 
     def test_document_and_answer_checks_are_linear(self):
         for name, text in self.CASES.items():
@@ -307,7 +314,7 @@ class LinearCost(unittest.TestCase):
                 with self.subTest(f"{name} ({label})"):
                     start = time.perf_counter()
                     run()
-                    self.assertLess(time.perf_counter() - start, 0.2)
+                    self.assertLess(time.perf_counter() - start, self.LIMITS.get(name, 0.2))
 
 
 if __name__ == "__main__":
