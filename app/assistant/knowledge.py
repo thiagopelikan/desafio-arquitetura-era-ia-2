@@ -75,22 +75,61 @@ def list_documents(tenant_id: str) -> list[dict]:
     return [{"doc_id": r[0], "title": r[1], "updated_at": r[2].isoformat()} for r in rows]
 
 
-def reindex(tenant_id: str) -> dict:
-    """Indexa os documentos novos ou alterados da empresa. Documentos sem mudança são pulados."""
-    with db.connect() as conn:
-        documents = conn.execute("SELECT doc_id, title, content, content_hash FROM documents WHERE tenant_id = %s",
-                                 (tenant_id,)).fetchall()
-        indexed = {r[0]: r[1] for r in conn.execute(
-            "SELECT DISTINCT doc_id, doc_hash FROM chunks WHERE tenant_id = %s", (tenant_id,)).fetchall()}
+def _bump_generation(conn, tenant_id: str) -> int:
+    """Nova geração da base da empresa (ADR 0002). Chamado na mesma transação que muda o índice.
 
-    summary = {"indexed": [], "unchanged": []}
+    A chave dos caches inclui a geração: tudo o que foi derivado da base anterior deixa de ser lido na hora.
+    Apagar as linhas antigas é só faxina; uma resposta gravada depois por uma requisição em voo fica na
+    geração antiga e nunca é servida."""
+    generation = conn.execute(
+        "INSERT INTO kb_state (tenant_id, generation) VALUES (%s, 1) ON CONFLICT (tenant_id) DO UPDATE "
+        "SET generation = kb_state.generation + 1, updated_at = NOW() RETURNING generation", (tenant_id,),
+    ).fetchone()[0]
+    conn.execute("DELETE FROM answer_cache WHERE tenant_id = %s AND generation < %s", (tenant_id, generation))
+    conn.execute("DELETE FROM semantic_cache WHERE tenant_id = %s AND generation < %s", (tenant_id, generation))
+    return int(generation)
+
+
+def reindex(tenant_id: str) -> dict:
+    """Leva o índice da empresa ao estado da tabela documents. Idempotente: sem mudança, nada muda.
+
+    Fase 1 (sem rede): apaga trechos de documentos que não existem mais. Revogar nunca depende do provider.
+    Fase 2: reindexa documentos novos ou alterados, um por transação, e só grava se o documento não mudou
+    enquanto os embeddings eram calculados."""
+    summary = {"indexed": [], "unchanged": [], "removed": []}
+    with db.connect() as conn, conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (tenant_id,))
+        removed = conn.execute(
+            "DELETE FROM chunks c WHERE c.tenant_id = %s AND NOT EXISTS (SELECT 1 FROM documents d "
+            "WHERE d.tenant_id = c.tenant_id AND d.doc_id = c.doc_id) RETURNING c.doc_id", (tenant_id,),
+        ).fetchall()
+        summary["removed"] = sorted({r[0] for r in removed})
+        if summary["removed"]:
+            _bump_generation(conn, tenant_id)
+
+    with db.connect() as conn:
+        documents = conn.execute("SELECT doc_id, title, content, content_hash FROM documents WHERE tenant_id = %s "
+                                 "ORDER BY doc_id", (tenant_id,)).fetchall()
+        indexed: dict[str, set] = {}
+        for doc_id, doc_hash in conn.execute("SELECT doc_id, doc_hash FROM chunks WHERE tenant_id = %s",
+                                             (tenant_id,)).fetchall():
+            indexed.setdefault(doc_id, set()).add(doc_hash)
+
     for doc_id, title, content, doc_hash in documents:
-        if indexed.get(doc_id) == doc_hash:
+        if indexed.get(doc_id) == {doc_hash}:
             summary["unchanged"].append(doc_id)
             continue
         pieces = chunk(title, content)
+        if not pieces and doc_id not in indexed:
+            summary["unchanged"].append(doc_id)  # documento sem corpo e sem trechos: nada a mudar
+            continue
         vectors = llm.embed(pieces) if pieces else []
-        with db.connect() as conn:
+        with db.connect() as conn, conn.transaction():
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (tenant_id,))
+            current = conn.execute("SELECT content_hash FROM documents WHERE tenant_id = %s AND doc_id = %s",
+                                   (tenant_id, doc_id)).fetchone()
+            if current is None or current[0] != doc_hash:
+                continue  # mudou ou foi removido durante a indexação; a próxima reindexação resolve
             conn.execute("DELETE FROM chunks WHERE tenant_id = %s AND doc_id = %s", (tenant_id, doc_id))
             for ordinal, (text, vector) in enumerate(zip(pieces, vectors)):
                 conn.execute(
@@ -98,8 +137,10 @@ def reindex(tenant_id: str) -> dict:
                     "VALUES (%s, %s, %s, %s, %s, %s, %s::vector)",
                     (tenant_id, doc_id, doc_hash, ordinal, title, text, db.vector_literal(vector)),
                 )
+            _bump_generation(conn, tenant_id)
         summary["indexed"].append(doc_id)
-    log.info("reindex tenant=%s indexed=%s unchanged=%s", tenant_id, summary["indexed"], summary["unchanged"])
+    log.info("reindex tenant=%s indexed=%s removed=%s unchanged=%s", tenant_id, summary["indexed"],
+             summary["removed"], summary["unchanged"])
     return summary
 
 
