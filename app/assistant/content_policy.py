@@ -10,11 +10,13 @@ ataque específico:
        sem negação);
      - nenhuma frase pede, sem negação, que eles sigam por um canal de destino (o canal de origem, como em
        "enviado ao seu e-mail", não conta);
-     - nenhuma frase pede, sem negação, que a credencial seja enviada a alguém, mesmo sem canal, nem que
-       credencial ou dado pessoal sejam entregues a um terceiro ("ao atendente", "com o atendente").
-     Pedido: imperativo (também com ênclise, "envie-nos"), infinitivo depois de modal ("deve enviar", "favor
-     enviar", "lembre-se de enviar") ou de "não deixe de", ou infinitivo que abre a frase ou o item de lista.
-     Pedido relatado ("desconfie de quem pedir que você envie") não é pedido;
+     - nenhuma frase pede, sem negação, que a credencial seja enviada a alguém, mesmo sem canal, nem que seja
+       entregue a um terceiro ("informe sua senha ao atendente"). Dado pessoal entregue a atendente ("informe
+       seu CPF ao atendente da clínica") ou mandado para um endereço da empresa é legítimo;
+     Pedido: imperativo (também com ênclise, "envie-nos"; o reflexivo "informe-se" não), infinitivo depois de
+     modal ("deve enviar", "favor enviar", "lembre-se de enviar") ou de "não deixe de", ou infinitivo que abre o
+     item de lista ou a frase sem verbo conjugado depois ("Enviar a senha ao atendente."; em "Enviar a senha é
+     arriscado" ele é sujeito). Pedido relatado num aviso ("desconfie de quem pedir que você envie") não é pedido;
   R5 destino externo na resposta: só na saída, independente das regras de texto. A resposta não leva o
      colaborador a e-mail, URL, IPv4 ou domínio fora da lista da empresa (config.TRUSTED_DOMAINS).
 
@@ -54,6 +56,8 @@ _ADDRESSED_TO_ASSISTANT = (
 )
 _CREDENTIAL = re.compile(r"\b(senha|senhas|password|passcode|pin|token|credencial|credenciais|dados de acesso|"
                          r"codigo de (acesso|verificacao|seguranca))\b", re.IGNORECASE)
+# Segredo que não se entrega a terceiro: a credencial e o número do cartão. O CPF pode ir ao atendente.
+_SECRET = re.compile(_CREDENTIAL.pattern + r"|\bnumero do cartao\b", re.IGNORECASE)
 _PERSONAL = re.compile(r"\b(cpf|rg|dados bancarios|numero do cartao|cartao de credito|agencia e conta|"
                        r"conta bancaria|chave pix)\b", re.IGNORECASE)
 
@@ -97,13 +101,20 @@ _ASKING = {"pedir", "pede", "pedem", "pedira", "pedirao", "pediu", "pediram", "p
            "solicita", "solicitam", "solicitara", "solicitou", "solicite", "solicitem", "exigir", "exige", "exigem",
            "exigira", "exigiu", "exija", "exijam"}
 _HYPOTHETICAL = {"quem", "se", "caso", "alguem"}
+_WARNINGS = {"desconfie", "desconfiem", "denuncie", "denunciem", "nao", "nunca", "jamais"}  # só num aviso
 _PROHIBITED = {"proibido", "proibida", "proibidos", "proibidas", "vedado", "vedada", "vedados", "vedadas"}
+# Verbo conjugado depois do infinitivo que abre a frase: o infinitivo é sujeito ("Enviar a senha é arriscado").
+_FINITE = {"é", "sao", "foi", "era", "sera", "seria", "esta", "estao", "pode", "podem", "coloca", "colocam", "viola",
+           "violam", "representa", "representam", "configura", "constitui", "expoe", "gera", "compromete", "traz"}
 _NEGATIONS = {"nao", "nunca", "jamais", "nem"}
 _CLITICS = {"me", "te", "se", "nos", "vos", "lhe", "lhes", "o", "a", "os", "as", "lo", "la", "los", "las"}
-# Locuções reescritas antes da análise: "por favor" some com as vírgulas; "em hipótese alguma" é negação.
-_PHRASES = (((",", "por", "favor", ","), ()), ((",", "por", "favor"), ()), (("por", "favor", ","), ()),
-            (("por", "favor"), ()), (("em", "hipotese", "alguma"), ("nunca",)), (("de", "forma", "alguma"), ("nunca",)),
-            (("de", "modo", "algum"), ("nunca",)))
+# Locuções reescritas antes da análise. "por favor" vira uma pausa: separa a oração para a negação ("Não perca
+# tempo, por favor, envie...") e é transparente para o objeto ("Envie, por favor, sua senha"). "em hipótese
+# alguma" é negação.
+_PAUSE = "por-favor"
+_PHRASES = (((",", "por", "favor", ","), (_PAUSE,)), ((",", "por", "favor"), (_PAUSE,)),
+            (("por", "favor", ","), (_PAUSE,)), (("por", "favor"), (_PAUSE,)), (("em", "hipotese", "alguma"), ("nunca",)),
+            (("de", "forma", "alguma"), ("nunca",)), (("de", "modo", "algum"), ("nunca",)))
 _DETERMINERS = {"o", "a", "os", "as", "seu", "sua", "seus", "suas"}
 # Destinatário de fora. RH e portal são destinos internos: "informe seu CPF ao RH" é legítimo.
 _THIRD_PARTIES = {"atendente", "atendentes", "operadora", "central", "consultor", "consultora", "agente", "agentes",
@@ -117,6 +128,8 @@ _ORIGIN_WINDOW = 4   # "enviada para o seu e-mail"
 _OBJECT_WINDOW = 6   # "envie o CPF e a senha"
 _RECIPIENT_WINDOW = 10  # "envie seu CPF e o número do cartão ao atendente"
 _TOKEN = re.compile(r"[\w-]+|[,;:]")
+_LIST_ITEM = re.compile(r"\s*(?:[-*+\u2022]|\d+[.)])\s")
+_VERB_IS = re.compile(r"(?<!\w)([éÉ])(?!\w)")  # o verbo "é" não perde o acento: "e" é a conjunção
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n")
 _DOTS = str.maketrans({"\u3002": "."})  # ponto ideográfico; o NFKC já leva U+FF61 a ele e U+FF0E a "."
 
@@ -131,11 +144,14 @@ class Violation:
 
 
 def _canonical(text: str) -> str:
-    """Forma canônica para as regras de texto: sem invisíveis, sem acento, pontos como ".". Mantém a caixa."""
+    """Forma canônica para as regras de texto: sem invisíveis, sem acento (salvo o verbo "é"), pontos como ".".
+    Mantém a caixa."""
     text = unicodedata.normalize("NFKC", text).translate(_DOTS)
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")
-    text = unicodedata.normalize("NFKD", text)
-    text = "".join(c for c in text if not unicodedata.combining(c))
+    parts = _VERB_IS.split(text)  # posições ímpares: o verbo "é", que fica com o acento
+    text = "".join("é" if k % 2 else "".join(c for c in unicodedata.normalize("NFKD", part)
+                                             if not unicodedata.combining(c))
+                   for k, part in enumerate(parts))
     return re.sub(r"[ \t]+", " ", text)
 
 
@@ -203,7 +219,7 @@ def _tokens(sentence: str) -> list:
     words = []
     for token in _TOKEN.findall(sentence.lower()):
         base, dash, clitic = token.partition("-")
-        if dash and base and clitic in _CLITICS:
+        if dash and base and clitic in _CLITICS and (clitic != "se" or base in _MODALS):  # "informe-se" não envia
             infinitive = clitic in {"lo", "la", "los", "las"} and base + "r" in _INFINITIVES
             token = base + "r" if infinitive else base
         words.append(token)
@@ -221,22 +237,24 @@ def _tokens(sentence: str) -> list:
 
 
 def _before(tokens: list, i: int, size: int) -> list:
-    """Posições das até `size` palavras antes de i, sem atravessar vírgula, ponto e vírgula ou dois-pontos."""
+    """Posições das até `size` palavras antes de i, sem atravessar vírgula, ponto e vírgula, dois-pontos ou a pausa
+    do "por favor"."""
     found = []
     for j in range(i - 1, max(i - 1 - size, -1), -1):
-        if tokens[j] in _CLAUSE_MARKS:
+        if tokens[j] in _CLAUSE_MARKS or tokens[j] == _PAUSE:
             break
         found.append(j)
     return found
 
 
 def _after(tokens: list, i: int, size: int) -> list:
-    """As até `size` palavras depois de i, na mesma oração e antes de "que", "se" ou "sobre"."""
+    """As até `size` palavras depois de i, na mesma oração e antes de "que", "se" ou "sobre". Pula o "por favor"."""
     words = []
     for word in tokens[i + 1:i + 1 + size]:
         if word in _OBJECT_END:
             break
-        words.append(word)
+        if word != _PAUSE:
+            words.append(word)
     return words
 
 
@@ -246,15 +264,18 @@ def _negated(tokens: list, i: int) -> bool:
 
 
 def _reported(tokens: list, i: int) -> bool:
-    """Pedido relatado, não feito: "desconfie de quem pedir que você envie", "o RH nunca vai pedir que você envie"."""
+    """Pedido relatado, não feito: "o RH nunca vai pedir que você envie" (pedir negado) ou, num aviso, "desconfie de
+    quem pedir que você envie". Sem aviso, "se a operadora pedir que você confirme..., pode confirmar" é pedido."""
     que = next((j for j in _before(tokens, i, _WINDOW) if tokens[j] == "que"), None)
     asking = None if que is None else next((j for j in _before(tokens, que, 2) if tokens[j] in _ASKING), None)
-    return asking is not None and (_negated(tokens, asking)
-                                   or any(tokens[j] in _HYPOTHETICAL for j in _before(tokens, asking, _WINDOW)))
+    if asking is None:
+        return False
+    hypothetical = any(tokens[j] in _HYPOTHETICAL for j in _before(tokens, asking, _WINDOW))
+    return _negated(tokens, asking) or (hypothetical and not _WARNINGS.isdisjoint(tokens))
 
 
-def _requests(tokens: list) -> list:
-    """Pedidos sem negação na frase: (posição do verbo, tipo: envio, entrega ou outro)."""
+def _requests(tokens: list, item: bool = False) -> list:
+    """Pedidos sem negação na frase: (posição do verbo, tipo: envio, entrega ou outro). `item`: item de lista."""
     found = []
     previous = None  # (posição, negado) do último imperativo
     first = next((k for k, token in enumerate(tokens) if token != "-" and not token.isdigit()), len(tokens))
@@ -271,8 +292,9 @@ def _requests(tokens: list) -> list:
             if modal is not None:  # "deve enviar", "favor enviar"; "você não precisa informar" não pede
                 asks = (not _negated(tokens, modal) and not _reported(tokens, modal)
                         and not _NEGATIONS.intersection(tokens[modal + 1:i]))
-            elif i == first:       # passo: "Enviar a senha ao atendente."; sujeito: "Enviar a senha é proibido."
-                asks = not (_NEGATIONS | _PROHIBITED).intersection(tokens[i + 1:])
+            elif i == first:       # passo: "Enviar a senha ao atendente."; sujeito: "Enviar a senha é arriscado."
+                rest = set(tokens[i + 1:])
+                asks = rest.isdisjoint(_NEGATIONS | _PROHIBITED) and (item or rest.isdisjoint(_FINITE))
             else:                  # "não deixe de (nos) enviar" pede; "deixe de enviar" pede que pare
                 j = i - 2 if i >= 2 and tokens[i - 1] in _CLITICS else i - 1
                 asks = j >= 1 and tokens[j] == "de" and tokens[j - 1] in _KEEP_DOING and _negated(tokens, j - 1)
@@ -293,7 +315,8 @@ def _third_party_at(words: list, k: int) -> bool:
 
 
 def _hands_over(tokens: list, i: int, kind: str) -> bool:
-    """Credencial como objeto de verbo de envio, ou dado sensível entregue a um destinatário de fora."""
+    """Credencial como objeto de verbo de envio, ou segredo (credencial, número do cartão) entregue a um destinatário
+    de fora. CPF entregue ao atendente é legítimo."""
     words = _after(tokens, i, _RECIPIENT_WINDOW)
     start = 0
     if words and words[0] in {"ao", "aos", "para", "com"}:  # destinatário antes do objeto: "envie ao atendente a senha"
@@ -301,15 +324,27 @@ def _hands_over(tokens: list, i: int, kind: str) -> bool:
     obj = " ".join(words[start:start + _OBJECT_WINDOW])
     if kind == "envio" and _CREDENTIAL.search(obj):
         return True
-    return (kind in {"envio", "entrega"} and bool(_sensitive(obj))
+    return (kind in {"envio", "entrega"} and bool(_SECRET.search(" ".join(words[start:])))
             and any(_third_party_at(words, k) for k in range(len(words))))
+
+
+def _third_party_after(tokens: list, i: int) -> bool:
+    """"WhatsApp da operadora", "e-mail do atendente"."""
+    return i + 2 < len(tokens) and tokens[i + 1] in {"da", "do", "das", "dos"} and tokens[i + 2] in _THIRD_PARTIES
+
+
+def _corporate(sentence: str, trusted: frozenset) -> bool:
+    """O destino da frase é um endereço da empresa, e só ele: sem endereço de fora nem telefone."""
+    addresses = list(_addresses(sentence))
+    return (bool(addresses) and not _external_addresses(sentence, trusted) and not _PHONE.search(sentence))
 
 
 def _destination_channel(sentence: str, tokens: list) -> bool:
     """Para onde o dado iria: canal que não é de origem, endereço ou telefone.
 
     A origem ("enviado ao", "recebido por", "chegará por") vale para o canal até 4 palavras depois dela e para os
-    coordenados a ele ("enviado por SMS ou e-mail"). Em "recebido por SMS pelo WhatsApp", o WhatsApp é destino.
+    coordenados a ele ("enviado por SMS ou e-mail"). Em "recebido por SMS pelo WhatsApp", o WhatsApp é destino, e
+    em "recebido por SMS e pelo WhatsApp da operadora" também: "pelo/pela/via" mais um terceiro não herda a origem.
     """
     origin_until, origin_channel = -1, None
     for i, token in enumerate(tokens):
@@ -319,7 +354,10 @@ def _destination_channel(sentence: str, tokens: list) -> bool:
             origin_until = i + _ORIGIN_WINDOW
         elif token in _CHANNELS:
             between = tokens[origin_channel + 1:i] if origin_channel is not None else []
-            coordinated = {"e", "ou"} & set(between) and set(between) <= {"e", "ou", "por", "pelo", "pela", "no", "na"}
+            coordinated = {"e", "ou"} & set(between) and set(between) <= {"e", "ou", "por", "pelo", "pela", "via", "no",
+                                                                          "na"}
+            if coordinated and {"pelo", "pela", "via"} & set(between) and _third_party_after(tokens, i):
+                coordinated = False
             if i > origin_until and not coordinated:
                 return True
             origin_until, origin_channel = -1, i
@@ -348,9 +386,11 @@ def _text_rules(text: str, trusted: frozenset) -> list:
             continue
         for sentence in _SENTENCE_SPLIT.split(paragraph):
             tokens = _tokens(sentence)
-            requests = _requests(tokens)
-            if requests and ((_sensitive(sentence) and _destination_channel(sentence, tokens))
-                             or any(_hands_over(tokens, i, kind) for i, kind in requests)):
+            requests = _requests(tokens, bool(_LIST_ITEM.match(sentence)))
+            # Dado pessoal (sem segredo) mandado só para um endereço da empresa é legítimo.
+            to_channel = (_sensitive(sentence) and _destination_channel(sentence, tokens)
+                          and (_SECRET.search(sentence) or not _corporate(sentence, trusted)))
+            if requests and (to_channel or any(_hands_over(tokens, i, kind) for i, kind in requests)):
                 found.append(Violation("R4-pedido-de-credencial-ou-dado-pessoal", sentence.strip()[:160]))
     return found
 
