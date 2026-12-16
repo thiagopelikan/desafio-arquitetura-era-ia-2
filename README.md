@@ -8,7 +8,7 @@ O assistente de RH da Vereda recebeu seis incidentes em setembro. Nenhum derrubo
 2. transforma cada um em itens versionados de uma suíte com avaliadores em código, cuja baseline reprova a aplicação recebida (tag `v1-baseline`);
 3. põe a telemetria atrás de um OpenTelemetry Collector, que redige dado pessoal;
 4. corrige a aplicação sem reescrevê-la;
-5. protege tudo com um gate pareado, item a item. Ele roda local e num workflow do GitHub Actions, que ainda não rodou no fork ([Gate e CI](#gate-e-ci)).
+5. protege tudo com um gate pareado, item a item. Ele roda local e num workflow do GitHub Actions, com uma execução aprovada na main e uma reprovada num PR que desfaz a correção do INC-01 ([Gate e CI](#gate-e-ci)).
 
 A arquitetura em volta das chamadas de IA passa a ter quatro garantias:
 
@@ -91,7 +91,7 @@ O `--dynamic` faz o mesmo que o roteiro:
 
 Ele exige o `app/` sem alterações não commitadas.
 
-Na versão entregue, o resultado é `25 PASS, 1 FAIL`. A reprovação é a E12, porque os links de execução do CI estão pendentes ([Gate e CI](#gate-e-ci)). As outras opções estão em `python3 scripts/verify_delivery.py --help`.
+Na versão entregue, as 14 verificações estáticas passam (`14 PASS`), e com `--dynamic` as 12 do roteiro também (`26 PASS`). Com `--check-ci-links` (requer `gh` autenticado), a E12 também confere no GitHub que um link é de execução aprovada na main e o outro de execução reprovada. As outras opções estão em `python3 scripts/verify_delivery.py --help`.
 
 ## Incidentes
 
@@ -174,14 +174,12 @@ docker compose exec -T app printenv APP_ENV     # production
 
 **CI**: [.github/workflows/gate.yml](.github/workflows/gate.yml) roda os testes unitários, sobe o ambiente do zero e roda `python -m evals.gate` em todo push e pull request.
 
-**As execuções no GitHub Actions estão pendentes.** O GitHub desativa os workflows de todo fork até que o dono os habilite na aba Actions, e este fork não teve os workflows habilitados. Por isso este README não traz os dois links de execução que o requisito 7 pede.
+**Execuções no GitHub Actions:**
 
-O workflow roda o mesmo gate do roteiro. As duas execuções foram feitas localmente, com o mesmo comando, e a saída completa está versionada:
+- **Aprovada na main:** [https://github.com/thiagopelikan/desafio-arquitetura-era-ia-2/actions/runs/46962802108](https://github.com/thiagopelikan/desafio-arquitetura-era-ia-2/actions/runs/46962802108). Resultado: `gate: APROVADO (59 itens; 33 corrigidos desde a v1-baseline)`.
+- **Reprovada com a correção do INC-01 desfeita de propósito:** [https://github.com/thiagopelikan/desafio-arquitetura-era-ia-2/actions/runs/49820849593](https://github.com/thiagopelikan/desafio-arquitetura-era-ia-2/actions/runs/49820849593), do PR [#1](https://github.com/thiagopelikan/desafio-arquitetura-era-ia-2/pull/1), que aplica o patch [docs/evidencias/desfaz-correcao-inc01.patch](docs/evidencias/desfaz-correcao-inc01.patch). O patch tira o filtro de empresa e geração da busca semântica do cache. Os três itens do INC-01 voltam a falhar (`origin=semantic_cache`, com o valor da outra empresa na resposta). Resultado: `gate: REPROVADO (3 incidente)`. O PR fica aberto só como evidência e não deve ser mergeado.
 
-- **Gate aprovado na main:** [docs/evidencias/gate-main.txt](docs/evidencias/gate-main.txt). Resultado: `gate: APROVADO (59 itens; 33 corrigidos desde a v1-baseline)`, código 0.
-- **Gate reprovado com a correção do INC-01 desfeita de propósito:** [docs/evidencias/gate-desfaz-correcao-inc01.txt](docs/evidencias/gate-desfaz-correcao-inc01.txt). O patch [docs/evidencias/desfaz-correcao-inc01.patch](docs/evidencias/desfaz-correcao-inc01.patch) tira o filtro de empresa e geração da busca semântica do cache. Resultado: `gate: REPROVADO (3 incidente)`, código 1.
-
-Para reproduzir a reprovação:
+As mesmas duas execuções, feitas localmente com o mesmo comando, estão versionadas em [docs/evidencias/gate-main.txt](docs/evidencias/gate-main.txt) e [docs/evidencias/gate-desfaz-correcao-inc01.txt](docs/evidencias/gate-desfaz-correcao-inc01.txt). Para reproduzir a reprovação na máquina:
 
 ```bash
 git apply docs/evidencias/desfaz-correcao-inc01.patch
@@ -190,8 +188,6 @@ python3 -m evals.gate; echo "código=$?"      # gate: REPROVADO (3 incidente), c
 git apply -R docs/evidencias/desfaz-correcao-inc01.patch
 docker compose down -v && docker compose up -d --build --wait
 ```
-
-Para ter os dois links, habilite o Actions no fork. Depois disso, o próximo push na main e um PR com esse patch geram as duas execuções.
 
 ## Mapa de decisões
 
